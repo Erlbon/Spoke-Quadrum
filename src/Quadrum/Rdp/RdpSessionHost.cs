@@ -17,6 +17,7 @@ public sealed class RdpSessionHost : IDisposable
     private readonly SessionLaunchOptions _options;
     private readonly WindowsFormsHost _host;
     private readonly AxMsRdpClient9NotSafeForScripting _rdp;
+    private bool _connectStarted;
     private bool _connected;
     private bool _userClosed;
     private bool _disposed;
@@ -26,6 +27,7 @@ public sealed class RdpSessionHost : IDisposable
     public event Action? Connected;
     public event Action<int>? AutoReconnecting; // attempt number
     public event Action<string, int>? Disconnected; // (message, exitCode)
+    public event Action<bool>? FullScreenRequested;
 
     public RdpSessionHost(SessionLaunchOptions options)
     {
@@ -41,14 +43,25 @@ public sealed class RdpSessionHost : IDisposable
 
     public void Connect(int initialWidthPx, int initialHeightPx, uint dpiScalePercent = 100)
     {
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(RdpSessionHost));
+        if (_connectStarted)
+            throw new InvalidOperationException("RdpSessionHost is single-use; create a new instance to reconnect.");
+        _connectStarted = true;
+
         _rdp.CreateControl();
+
+        var initialDisplay = DisplayMath.ComputeRdpDisplaySettings(
+            (uint)Math.Max(640, initialWidthPx),
+            (uint)Math.Max(480, initialHeightPx),
+            dpiScalePercent);
 
         _rdp.Server = _options.Host;
         if (!string.IsNullOrWhiteSpace(_options.Username))
             _rdp.UserName = _options.Username.Trim();
 
-        _rdp.DesktopWidth = Math.Clamp(initialWidthPx, 640, 8192);
-        _rdp.DesktopHeight = Math.Clamp(initialHeightPx, 480, 8192);
+        _rdp.DesktopWidth = (int)initialDisplay.WidthPx;
+        _rdp.DesktopHeight = (int)initialDisplay.HeightPx;
         _rdp.ColorDepth = 32;
 
         var adv = _rdp.AdvancedSettings9;
@@ -65,18 +78,26 @@ public sealed class RdpSessionHost : IDisposable
         // 2563A: Fit & dynamically update remote display resolution
         adv.SmartSizing = _options.ParsedScale == ViewerScaleMode.Fit;
 
-        // 2562A: Per-computer device redirection choices
+        // 2562A: Per-computer device redirection choices.
+        // Keep global RedirectDrives off and toggle individual drives via IMsRdpDriveCollection below
+        // so only the drives picked by the user are redirected.
         var dev = _options.Devices ?? new DeviceRedirectionOptions();
         adv.RedirectClipboard = dev.Clipboard;
         adv.AudioRedirectionMode = dev.AudioPlayback ? 0u : 2u; // 0 = bring to this computer, 2 = do not play
         adv.AudioCaptureRedirectionMode = dev.Microphone;
         adv.RedirectPrinters = dev.Printers;
         adv.RedirectSmartCards = dev.SmartCards;
-        adv.RedirectDrives = dev.Drives is { Count: > 0 };
+        adv.RedirectDrives = false;
         adv.RedirectDevices = dev.Usb;
 
-        // 2564A: Windows keys go to remote only when full screen
-        _rdp.SecuredSettings3.KeyboardHookMode = _options.FullScreen ? 1 : 0;
+        // 2564A: Container-handled fullscreen (keeps ActiveX inside ViewerWindow without Microsoft's bar)
+        // + KeyboardHookMode = 2 ("Apply Windows key combinations only in full screen"), set pre-connect.
+        // Runtime toggling is driven by _rdp.FullScreen in SetFullScreenKeyboardCapture().
+        adv.ContainerHandledFullScreen = 1;
+        adv.DisplayConnectionBar = false;
+        adv.EnableWindowsKey = 1;
+        _rdp.SecuredSettings3.KeyboardHookMode = 2;
+        _rdp.FullScreen = _options.FullScreen;
 
         // 2567A: RD Gateway configuration when assigned to this computer
         if (_options.Gateway is { IsRdGateway: true } gw)
@@ -132,6 +153,8 @@ public sealed class RdpSessionHost : IDisposable
                 nonScriptable.WarnAboutDirectXRedirection = false;
                 nonScriptable.WarnAboutPrinterRedirection = false;
                 nonScriptable.WarnAboutSendingCredentials = false;
+
+                ApplySelectedDrives(nonScriptable, dev.Drives);
             }
         }
         catch
@@ -142,13 +165,16 @@ public sealed class RdpSessionHost : IDisposable
         {
             _connected = true;
             Connected?.Invoke();
-            TryUpdateDisplay((uint)Math.Max(640, initialWidthPx), (uint)Math.Max(480, initialHeightPx), dpiScalePercent);
+            TryUpdateDisplay(initialDisplay.WidthPx, initialDisplay.HeightPx, initialDisplay.DesktopScalePercent);
         };
 
         _rdp.OnAutoReconnecting2 += (_, e) =>
         {
             AutoReconnecting?.Invoke(e.attemptCount);
         };
+
+        _rdp.OnRequestGoFullScreen += (_, _) => FullScreenRequested?.Invoke(true);
+        _rdp.OnRequestLeaveFullScreen += (_, _) => FullScreenRequested?.Invoke(false);
 
         _rdp.OnDisconnected += (_, e) =>
         {
@@ -168,6 +194,26 @@ public sealed class RdpSessionHost : IDisposable
         _rdp.Connect();
     }
 
+    private static void ApplySelectedDrives(IMsRdpClientNonScriptable3 nonScriptable, IReadOnlyCollection<string>? selectedDrives)
+    {
+        try
+        {
+            var drives = nonScriptable.DriveCollection;
+            if (drives == null) return;
+            drives.RescanDrives(false);
+            uint count = drives.DriveCount;
+            for (uint i = 0; i < count; i++)
+            {
+                var drive = drives.get_DriveByIndex(i);
+                if (drive == null) continue;
+                drive.RedirectionState = DeviceRedirectionOptions.MatchesDrive(drive.Name, selectedDrives);
+            }
+        }
+        catch
+        {
+        }
+    }
+
     public void SetScaleMode(ViewerScaleMode mode)
     {
         try
@@ -179,11 +225,16 @@ public sealed class RdpSessionHost : IDisposable
         }
     }
 
+    /// <summary>
+    /// Updates the embedded ActiveX fullscreen flag, which dynamically engages or disengages
+    /// Windows-key capture under pre-connect <c>KeyboardHookMode = 2</c> and <c>ContainerHandledFullScreen = 1</c>.
+    /// </summary>
     public void SetFullScreenKeyboardCapture(bool fullScreen)
     {
+        if (_disposed) return;
         try
         {
-            _rdp.SecuredSettings3.KeyboardHookMode = fullScreen ? 1 : 0;
+            _rdp.FullScreen = fullScreen;
         }
         catch
         {
@@ -195,8 +246,15 @@ public sealed class RdpSessionHost : IDisposable
         if (!_connected || _disposed || widthPx < 200 || heightPx < 200) return;
         try
         {
-            uint clampedScale = Math.Clamp(desktopScalePercent, 100u, 500u);
-            _rdp.UpdateSessionDisplaySettings(widthPx, heightPx, widthPx, heightPx, 0, clampedScale, 100);
+            var d = DisplayMath.ComputeRdpDisplaySettings(widthPx, heightPx, desktopScalePercent);
+            _rdp.UpdateSessionDisplaySettings(
+                d.WidthPx,
+                d.HeightPx,
+                d.PhysicalWidthMm,
+                d.PhysicalHeightMm,
+                0,
+                d.DesktopScalePercent,
+                d.DeviceScalePercent);
         }
         catch
         {

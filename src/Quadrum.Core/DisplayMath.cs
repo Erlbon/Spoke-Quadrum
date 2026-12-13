@@ -66,4 +66,34 @@ public static class DisplayMath
         h &= ~1;
         return (Math.Max(64, w), Math.Max(64, h));
     }
+
+    public readonly record struct RdpDisplaySettings(
+        uint WidthPx,
+        uint HeightPx,
+        uint PhysicalWidthMm,
+        uint PhysicalHeightMm,
+        uint DesktopScalePercent,
+        uint DeviceScalePercent);
+
+    /// <summary>
+    /// Computes MS-RDPEDISP-compliant display settings for <c>UpdateSessionDisplaySettings</c> (card 2563A):
+    /// clamps dimensions to 200..8192 (even width), desktop scale to 100..500, device scale to the legal
+    /// steps 100 / 140 / 180, and physical size in millimeters to 200..10000.
+    /// </summary>
+    public static RdpDisplaySettings ComputeRdpDisplaySettings(
+        uint widthPx,
+        uint heightPx,
+        uint desktopScalePercent)
+    {
+        uint clampedW = Math.Clamp(widthPx, 200u, 8192u) & ~1u;
+        uint clampedH = Math.Clamp(heightPx, 200u, 8192u);
+        uint desktopScale = Math.Clamp(desktopScalePercent == 0 ? 100u : desktopScalePercent, 100u, 500u);
+        uint deviceScale = desktopScale < 120u ? 100u : desktopScale < 160u ? 140u : 180u;
+
+        uint dpi = Math.Max(96u, 96u * desktopScale / 100u);
+        uint physW = Math.Clamp((clampedW * 254u + dpi * 5u) / (dpi * 10u), 200u, 10000u);
+        uint physH = Math.Clamp((clampedH * 254u + dpi * 5u) / (dpi * 10u), 200u, 10000u);
+
+        return new RdpDisplaySettings(clampedW, clampedH, physW, physH, desktopScale, deviceScale);
+    }
 }

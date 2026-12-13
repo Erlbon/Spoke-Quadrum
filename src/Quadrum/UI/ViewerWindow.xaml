@@ -74,8 +74,20 @@
                     BorderBrush="{DynamicResource QuadrumAccent}"
                     BorderThickness="0,1,0,1" />
 
+            <!-- 2564A: 3 px top borderline trigger in Row 1 (above ViewportGrid) so Win32 HWND airspace
+                 never covers it over WindowsFormsHost/RDP. Mutually exclusive with ChromeHost. -->
+            <Border x:Name="TopBorderlineTrigger"
+                    Grid.Row="1"
+                    Height="3"
+                    Background="{DynamicResource QuadrumCanvasBg}"
+                    Visibility="Collapsed"
+                    MouseEnter="TopBorderlineTrigger_MouseEnter" />
+
             <!-- 2913A: 28 px thin Roda top chrome strip + double bottom hairline (2723) -->
-            <StackPanel x:Name="ChromeHost" Grid.Row="1">
+            <StackPanel x:Name="ChromeHost"
+                        Grid.Row="1"
+                        MouseEnter="ChromeHost_MouseEnter"
+                        MouseLeave="ChromeHost_MouseLeave">
                 <Grid x:Name="TopChromeBar"
                       Height="28"
                       Background="{DynamicResource QuadrumBarBg}"
@@ -234,14 +246,6 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            IsHitTestVisible="False" />
-
-                <!-- 2564A: 4 px invisible top borderline trigger to reveal tucked chrome in full screen -->
-                <Border x:Name="TopBorderlineTrigger"
-                        VerticalAlignment="Top"
-                        Height="4"
-                        Background="Transparent"
-                        Visibility="Collapsed"
-                        MouseEnter="TopBorderlineTrigger_MouseEnter" />
             </Grid>
         </Grid>
     </Border>

@@ -255,4 +255,78 @@ public sealed class CoreLogicTests
         Assert.Null(hostErr);
         Assert.Equal(39482, host!.WebPort);
     }
+
+    [Fact]
+    public void DeviceRedirectionOptions_MatchesPickedDrivesIndividually()
+    {
+        string[] selected = ["c", "D:\\", "e:"];
+
+        Assert.Equal('C', DeviceRedirectionOptions.NormalizeDriveLetter("c"));
+        Assert.Equal('D', DeviceRedirectionOptions.NormalizeDriveLetter("D:\\"));
+        Assert.Equal('C', DeviceRedirectionOptions.NormalizeDriveLetter("Local Disk (C:)"));
+        Assert.Equal('E', DeviceRedirectionOptions.NormalizeDriveLetter("E: (Data)"));
+        Assert.Null(DeviceRedirectionOptions.NormalizeDriveLetter(""));
+        Assert.Null(DeviceRedirectionOptions.NormalizeDriveLetter("Network Share"));
+
+        Assert.True(DeviceRedirectionOptions.MatchesDrive("Local Disk (C:)", selected));
+        Assert.True(DeviceRedirectionOptions.MatchesDrive("D:", selected));
+        Assert.True(DeviceRedirectionOptions.MatchesDrive("Data (e:)", selected));
+        Assert.False(DeviceRedirectionOptions.MatchesDrive("Local Disk (F:)", selected));
+        Assert.False(DeviceRedirectionOptions.MatchesDrive("C:", []));
+    }
+
+    [Fact]
+    public void DisplayMath_ComputesMsRdpedispPhysicalMmAndDeviceScale()
+    {
+        // 1920x1080 @ 100% -> ~508x286 mm, device scale 100
+        var s100 = DisplayMath.ComputeRdpDisplaySettings(1921, 1080, 100);
+        Assert.Equal(1920u, s100.WidthPx); // even width
+        Assert.Equal(1080u, s100.HeightPx);
+        Assert.Equal(100u, s100.DesktopScalePercent);
+        Assert.Equal(100u, s100.DeviceScalePercent);
+        Assert.InRange(s100.PhysicalWidthMm, 505u, 511u);
+        Assert.InRange(s100.PhysicalHeightMm, 283u, 289u);
+
+        // 150% desktop scale -> legal device scale step 140 (MS-RDPEDISP)
+        var s150 = DisplayMath.ComputeRdpDisplaySettings(2560, 1440, 150);
+        Assert.Equal(150u, s150.DesktopScalePercent);
+        Assert.Equal(140u, s150.DeviceScalePercent);
+        Assert.InRange(s150.PhysicalWidthMm, 448u, 456u);
+
+        // 200% desktop scale -> legal device scale step 180; small height clamped to >= 200 mm
+        var s200 = DisplayMath.ComputeRdpDisplaySettings(3840, 2160, 200);
+        Assert.Equal(200u, s200.DesktopScalePercent);
+        Assert.Equal(180u, s200.DeviceScalePercent);
+        Assert.InRange(s200.PhysicalWidthMm, 505u, 511u);
+        Assert.True(s200.PhysicalHeightMm >= 200u && s200.PhysicalHeightMm <= 10000u);
+    }
+
+    [Fact]
+    public void FullscreenKeyInterceptLogic_ReleasesOnCtrlAltHomeAndForwardsShellShortcuts()
+    {
+        var logic = new FullscreenKeyInterceptLogic();
+
+        // RDP mode (captureSystemKeys: false): normal Win key passes through to mstscax,
+        // but Ctrl+Alt+Home is always caught to hand keys & bars back to Roda (2564A).
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: false, captureSystemKeys: false));
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: true, captureSystemKeys: false));
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLControl, isUp: false, captureSystemKeys: false));
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLMenu, isUp: false, captureSystemKeys: false));
+        Assert.Equal(FullscreenHookAction.ReleaseToRoda, logic.ProcessKey(FullscreenKeyInterceptLogic.VkHome, isUp: false, captureSystemKeys: false));
+        Assert.Empty(logic.ResetAndDrainForwardedKeys());
+
+        // VNC / Quadrum Peer mode (captureSystemKeys: true): Win+D and Alt+Tab forward remotely; Win+L stays local.
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(0x44 /* D */, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkL, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(0x44 /* D */, isUp: true, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: true, captureSystemKeys: true));
+
+        // Alt+Tab forwards Tab while Alt is held; normal keys pass through; draining releases held keys.
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(0x41 /* A */, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLMenu, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkTab, isUp: false, captureSystemKeys: true));
+        uint[] drained = logic.ResetAndDrainForwardedKeys();
+        Assert.Equal([FullscreenKeyInterceptLogic.VkTab], drained);
+    }
 }
