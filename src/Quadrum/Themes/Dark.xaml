@@ -1,0 +1,33 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Roda Dark theme tokens (docs/design.md §5) -->
+  <LinearGradientBrush x:Key="QuadrumBarBg" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#1E2535" Offset="0" />
+    <GradientStop Color="#141923" Offset="1" />
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="QuadrumBarEdge" Color="#313B4F" />
+  <LinearGradientBrush x:Key="QuadrumButtonBg" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#273146" Offset="0" />
+    <GradientStop Color="#1A2130" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="QuadrumButtonHoverBg" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#303C55" Offset="0" />
+    <GradientStop Color="#20283A" Offset="1" />
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="QuadrumButtonPressedBg" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#12171F" Offset="0" />
+    <GradientStop Color="#1C2333" Offset="1" />
+  </LinearGradientBrush>
+  <SolidColorBrush x:Key="QuadrumButtonEdge" Color="#3B4760" />
+  <SolidColorBrush x:Key="QuadrumSurface" Color="#171C27" />
+  <SolidColorBrush x:Key="QuadrumStripBg" Color="#1A202D" />
+  <SolidColorBrush x:Key="QuadrumText" Color="#E6E9EF" />
+  <SolidColorBrush x:Key="QuadrumSubtext" Color="#9AA4B5" />
+  <SolidColorBrush x:Key="QuadrumAccent" Color="#E8A33D" />
+  <SolidColorBrush x:Key="QuadrumBadgeBg" Color="#28E8A33D" />
+  <SolidColorBrush x:Key="QuadrumDoubleLine" Color="#313B4F" />
+  <SolidColorBrush x:Key="QuadrumOkDot" Color="#4EBA7D" />
+  <SolidColorBrush x:Key="QuadrumWarnDot" Color="#E8A33D" />
+  <SolidColorBrush x:Key="QuadrumDangerText" Color="#E06C6C" />
+  <SolidColorBrush x:Key="QuadrumCanvasBg" Color="#0E121A" />
+</ResourceDictionary>

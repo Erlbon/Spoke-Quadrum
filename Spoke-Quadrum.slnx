@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Quadrum.Core/Quadrum.Core.csproj" />
+    <Project Path="src/Quadrum/Quadrum.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Quadrum.Tests/Quadrum.Tests.csproj" />
+  </Folder>
+</Solution>

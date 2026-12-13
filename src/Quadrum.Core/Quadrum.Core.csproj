@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>Quadrum.Core</RootNamespace>
+    <AssemblyName>Quadrum.Core</AssemblyName>
+  </PropertyGroup>
+
+</Project>

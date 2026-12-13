@@ -1,0 +1,10 @@
+# Build outputs
+bin/
+obj/
+publish/
+release/
+native/out/
+*.user
+*.suo
+*.log
+.vs/
