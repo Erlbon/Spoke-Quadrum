@@ -148,6 +148,17 @@ public partial class ViewerWindow : Window
             _quadrumClient.SendResize(wPx, hPx);
     }
 
+    // 2563A: follow the screen's scaling immediately after moving the window to another monitor
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (_rdpHost != null)
+        {
+            var (wPx, hPx, dpiPct) = GetViewportPixels();
+            _rdpHost.TryUpdateDisplay((uint)wPx, (uint)hPx, dpiPct);
+        }
+    }
+
     private void StartRdpSession()
     {
         RemoteImage.Visibility = Visibility.Collapsed;
@@ -482,7 +493,22 @@ public partial class ViewerWindow : Window
             _restoreState = WindowState;
             WindowState = WindowState.Normal;
             ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Maximized;
+
+            // 2563A: span all or chosen screens when configured; otherwise maximize on the current screen
+            var span = ScreenSelectionOptions.ComputeSpanBounds(DisplayMonitors.Enumerate(), _options.Screens);
+            if (span.HasValue)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                Left = span.Value.Left / dpi.DpiScaleX;
+                Top = span.Value.Top / dpi.DpiScaleY;
+                Width = span.Value.Width / dpi.DpiScaleX;
+                Height = span.Value.Height / dpi.DpiScaleY;
+            }
+            else
+            {
+                WindowState = WindowState.Maximized;
+            }
+
             ChromeHost.Visibility = Visibility.Collapsed;
             TopBorderlineTrigger.Visibility = Visibility.Visible;
             FullScreenButton.Content = "Windowed";

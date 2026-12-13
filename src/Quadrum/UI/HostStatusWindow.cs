@@ -18,6 +18,10 @@ public sealed class HostStatusWindow : Window
 {
     private readonly QuadrumHostServer _server;
     private readonly TextBlock _statusText;
+    private readonly TextBox _webUrlBox;
+    private readonly CheckBox _webToggle;
+    private readonly int _preferredWebPort;
+    private QuadrumWebViewerServer? _webServer;
 
     public HostStatusWindow(SessionLaunchOptions options)
     {
@@ -32,6 +36,7 @@ public sealed class HostStatusWindow : Window
         int port = options.Port is >= 1 and <= 65535
             ? options.Port
             : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
+        _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
         _server = new QuadrumHostServer(IPAddress.Any, port, options.HostPin, options.ConfigDir);
         _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
@@ -54,13 +59,68 @@ public sealed class HostStatusWindow : Window
             Margin = new Thickness(0, 0, 0, 12),
         });
 
-        string addresses = string.Join(", ", GetLocalIpv4Addresses().Select(ip => $"{ip}:{_server.BoundPort}"));
-        if (string.IsNullOrWhiteSpace(addresses))
-            addresses = $"127.0.0.1:{_server.BoundPort}";
+        var ips = GetLocalIpv4Addresses().ToList();
+        string primaryIp = ips.FirstOrDefault() ?? "127.0.0.1";
+        string addresses = ips.Count > 0
+            ? string.Join(", ", ips.Select(ip => $"{ip}:{_server.BoundPort}"))
+            : $"127.0.0.1:{_server.BoundPort}";
 
         AddReadOnlyField(root, "Address (LAN / Tailscale)", addresses, mono: true);
         AddReadOnlyField(root, "Access PIN", _server.Pin, mono: true);
         AddReadOnlyField(root, "TLS SHA-256 fingerprint", _server.CertFingerprint, mono: true);
+
+        // Opt-in LAN browser viewer (cards 2578A, 2912A: off by default unless --web-port is set or ticked)
+        _webToggle = new CheckBox
+        {
+            Content = $"Enable LAN browser viewer (HTTP port {_preferredWebPort})",
+            IsChecked = options.WebPort > 0,
+            Margin = new Thickness(0, 6, 0, 4),
+        };
+        AutomationProperties.SetName(_webToggle, "Enable LAN browser viewer");
+        _webUrlBox = new TextBox
+        {
+            IsReadOnly = true,
+            Visibility = Visibility.Collapsed,
+            FontFamily = new FontFamily("Consolas, Courier New"),
+            Padding = new Thickness(6, 4, 6, 4),
+            Margin = new Thickness(0, 0, 0, 6),
+        };
+        AutomationProperties.SetName(_webUrlBox, "LAN browser viewer URL");
+
+        void SyncWebServer()
+        {
+            if (_webToggle.IsChecked == true)
+            {
+                if (_webServer == null)
+                {
+                    try
+                    {
+                        _webServer = new QuadrumWebViewerServer(IPAddress.Any, _preferredWebPort, _server.Pin);
+                        _webServer.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
+                        _webServer.Start();
+                        _webUrlBox.Text = $"http://{primaryIp}:{_webServer.BoundPort}/";
+                        _webUrlBox.Visibility = Visibility.Visible;
+                    }
+                    catch (Exception ex)
+                    {
+                        _statusText.Text = $"Browser viewer could not start: {ex.Message}";
+                        _webToggle.IsChecked = false;
+                    }
+                }
+            }
+            else
+            {
+                _webServer?.Dispose();
+                _webServer = null;
+                _webUrlBox.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        _webToggle.Checked += (_, _) => SyncWebServer();
+        _webToggle.Unchecked += (_, _) => SyncWebServer();
+        root.Children.Add(_webToggle);
+        root.Children.Add(_webUrlBox);
+        if (options.WebPort > 0) SyncWebServer();
 
         root.Children.Add(_statusText);
 
@@ -93,7 +153,11 @@ public sealed class HostStatusWindow : Window
         root.Children.Add(buttons);
         Content = root;
 
-        Closed += (_, _) => _server.Dispose();
+        Closed += (_, _) =>
+        {
+            _webServer?.Dispose();
+            _server.Dispose();
+        };
     }
 
     private static void AddReadOnlyField(Panel parent, string label, string value, bool mono)

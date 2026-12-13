@@ -204,4 +204,55 @@ public sealed class CoreLogicTests
         Assert.True(loaded.Devices.Printers);
         Assert.Equal(["C:", "D:"], loaded.Devices.Drives);
     }
+
+    [Fact]
+    public void ScreenSelectionOptions_ComputesMultiMonitorSpanBounds()
+    {
+        MonitorRect[] monitors =
+        [
+            new MonitorRect(0, -1920, 0, 1920, 1080, IsPrimary: false),
+            new MonitorRect(1, 0, 0, 2560, 1440, IsPrimary: true),
+            new MonitorRect(2, 2560, 0, 1920, 1080, IsPrimary: false),
+        ];
+
+        Assert.Null(ScreenSelectionOptions.ComputeSpanBounds(monitors, new ScreenSelectionOptions { Mode = "this" }));
+
+        var all = ScreenSelectionOptions.ComputeSpanBounds(monitors, new ScreenSelectionOptions { Mode = "all" });
+        Assert.NotNull(all);
+        Assert.Equal(-1920, all.Value.Left);
+        Assert.Equal(0, all.Value.Top);
+        Assert.Equal(6400, all.Value.Width);
+        Assert.Equal(1440, all.Value.Height);
+
+        var sel = new ScreenSelectionOptions { Mode = "selected", MonitorIndices = [2, 1] };
+        var picked = ScreenSelectionOptions.ComputeSpanBounds(monitors, sel);
+        Assert.NotNull(picked);
+        Assert.Equal(0, picked.Value.Left);
+        Assert.Equal(4480, picked.Value.Width);
+        Assert.Equal("1,2", sel.FormatSelectedMonitorsCsv());
+    }
+
+    [Fact]
+    public void SessionLaunchParser_ParsesScreensGatewayAndWebPort()
+    {
+        var (opts, err) = SessionLaunchParser.Parse([
+            "--protocol", "rdp",
+            "--host", "work.internal",
+            "--screens", "0,2",
+            "--rd-gateway", "gw.company.example",
+            "--rd-gateway-user", "alex",
+        ]);
+        Assert.Null(err);
+        Assert.NotNull(opts);
+        Assert.Equal(ScreenSelectionMode.SelectedScreens, opts.Screens.ParsedMode);
+        Assert.Equal([0, 2], opts.Screens.MonitorIndices);
+        Assert.NotNull(opts.Gateway);
+        Assert.True(opts.Gateway.IsRdGateway);
+        Assert.Equal("gw.company.example", opts.Gateway.Host);
+        Assert.Equal("alex", opts.Gateway.User);
+
+        var (host, hostErr) = SessionLaunchParser.Parse(["--host-mode", "--web-port", "39482"]);
+        Assert.Null(hostErr);
+        Assert.Equal(39482, host!.WebPort);
+    }
 }

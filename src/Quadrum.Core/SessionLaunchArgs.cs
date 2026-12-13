@@ -67,6 +67,15 @@ public sealed class SessionLaunchOptions
     /// <summary>Per-computer device redirection choices (card 2562A).</summary>
     public DeviceRedirectionOptions Devices { get; set; } = new();
 
+    /// <summary>Per-computer screen selection (card 2563A).</summary>
+    public ScreenSelectionOptions Screens { get; set; } = new();
+
+    /// <summary>Optional RD Gateway configuration (card 2567A; never holds passwords).</summary>
+    public GatewayOptions? Gateway { get; set; }
+
+    /// <summary>Optional LAN/Tailscale browser viewer HTTP+WebSocket port for host mode (0 = disabled, card 2912A).</summary>
+    public int WebPort { get; set; }
+
     /// <summary>Optional config directory override (for Host/TrustedHostStore, card 2771B).</summary>
     public string? ConfigDir { get; set; }
 
@@ -243,6 +252,46 @@ public static class SessionLaunchParser
                 case "--pin":
                     opts.HostPin = Next();
                     break;
+                case "--web-port":
+                    if (!int.TryParse(Next(), out int webPort) || webPort < 1 || webPort > 65535)
+                        return (null, "Invalid --web-port value (must be 1..65535).");
+                    opts.WebPort = webPort;
+                    break;
+                case "--screens":
+                    string screensVal = (Next() ?? "this").Trim().ToLowerInvariant();
+                    if (screensVal is "this" or "all")
+                    {
+                        opts.Screens = new ScreenSelectionOptions { Mode = screensVal };
+                    }
+                    else
+                    {
+                        var indices = new List<int>();
+                        foreach (string tok in screensVal.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        {
+                            if (!int.TryParse(tok, out int idx) || idx < 0)
+                                return (null, "Invalid --screens value (expected 'this', 'all', or comma-separated indices like '0,1').");
+                            indices.Add(idx);
+                        }
+                        opts.Screens = new ScreenSelectionOptions { Mode = "selected", MonitorIndices = indices };
+                    }
+                    break;
+                case "--rd-gateway":
+                    string? gwHost = Next();
+                    if (!string.IsNullOrWhiteSpace(gwHost))
+                    {
+                        opts.Gateway ??= new GatewayOptions { Kind = "rdg" };
+                        opts.Gateway.Kind = "rdg";
+                        opts.Gateway.Host = gwHost.Trim();
+                    }
+                    break;
+                case "--rd-gateway-user":
+                    string? gwUser = Next();
+                    if (!string.IsNullOrWhiteSpace(gwUser))
+                    {
+                        opts.Gateway ??= new GatewayOptions { Kind = "rdg" };
+                        opts.Gateway.User = gwUser.Trim();
+                    }
+                    break;
                 case "--parent-pid":
                     if (int.TryParse(Next(), out int ppid) && ppid > 0)
                         opts.ParentPid = ppid;
@@ -286,6 +335,9 @@ public static class SessionLaunchParser
                 opts.AppUserModelId ??= fromFile.AppUserModelId;
                 if (opts.RemoteWindowId == 0) opts.RemoteWindowId = fromFile.RemoteWindowId;
                 if (fromFile.Devices != null) opts.Devices = fromFile.Devices;
+                if (fromFile.Screens != null) opts.Screens = fromFile.Screens;
+                opts.Gateway ??= fromFile.Gateway;
+                if (opts.WebPort == 0 && fromFile.WebPort is >= 1 and <= 65535) opts.WebPort = fromFile.WebPort;
                 opts.ConfigDir ??= fromFile.ConfigDir;
                 if (opts.ParentPid == 0) opts.ParentPid = fromFile.ParentPid;
                 if (opts.LoopbackHwnd == 0) opts.LoopbackHwnd = fromFile.LoopbackHwnd;

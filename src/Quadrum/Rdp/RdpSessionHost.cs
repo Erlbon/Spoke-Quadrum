@@ -78,6 +78,50 @@ public sealed class RdpSessionHost : IDisposable
         // 2564A: Windows keys go to remote only when full screen
         _rdp.SecuredSettings3.KeyboardHookMode = _options.FullScreen ? 1 : 0;
 
+        // 2567A: RD Gateway configuration when assigned to this computer
+        if (_options.Gateway is { IsRdGateway: true } gw)
+        {
+            try
+            {
+                var ts = _rdp.TransportSettings2;
+                ts.GatewayHostname = gw.Host.Trim();
+                ts.GatewayUsageMethod = 1u;        // Always use RD Gateway
+                ts.GatewayProfileUsageMethod = 1u; // Use explicit gateway settings
+                ts.GatewayCredsSource = 4u;        // Ask / any supported credential source
+                ts.GatewayCredSharing = 1u;
+                if (!string.IsNullOrWhiteSpace(gw.User))
+                    ts.GatewayUsername = gw.User.Trim();
+            }
+            catch
+            {
+            }
+        }
+
+        // 2563A: Multi-monitor selection ("all" or specific picked screens)
+        if (_options.Screens != null && _options.Screens.ParsedMode != ScreenSelectionMode.ThisScreen)
+        {
+            try
+            {
+                if (_rdp.GetOcx() is IMsRdpExtendedSettings ext)
+                {
+                    object useMulti = true;
+                    ext.set_Property("UseMultimon", ref useMulti);
+                    if (_options.Screens.ParsedMode == ScreenSelectionMode.SelectedScreens)
+                    {
+                        string csv = _options.Screens.FormatSelectedMonitorsCsv();
+                        if (!string.IsNullOrEmpty(csv))
+                        {
+                            object sel = csv;
+                            ext.set_Property("SelectedMonitors", ref sel);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
         try
         {
             if (_rdp.GetOcx() is IMsRdpClientNonScriptable5 nonScriptable)

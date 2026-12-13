@@ -17,6 +17,12 @@ Each remote session runs in its own `Quadrum.exe` process (Roda card 2560A), sty
 - **LAN / Tailscale Quadrum host & viewer** (`--protocol quadrum` / `--host-mode`): direct TLS 1.3 transport with channel-bound HMAC-SHA256 PIN auth, persisted SHA-256 certificate trust store with a red changed-certificate warning dialog (2566A), DXGI full-desktop & `PrintWindow` single-app seamless streaming (`Apps ▾`), and 48 kHz WASAPI loopback AAC-LC audio (`Audio: On / Muted`).
 - **Session-0 Windows Service** (`--install-service`, `--start-service`, `--stop-service`, `--uninstall-service`, `--service`, `--service-host`): MIT port of OpenUU's `NT AUTHORITY\SYSTEM` supervisor for unattended lock-screen (`Winlogon`), UAC secure desktop, and `SendSAS` (`Ctrl+Alt+Del`) support on Windows Home hosts (2575D, 2911A).
 
+## Slice 3 (cards 2563A, 2567A, 2578A, 2912A)
+
+- **Multi-screen display & live cross-DPI resize** (`2563A`): `--screens this|all|<indices>` spans chosen monitors in full screen, configures `UseMultimon`/`SelectedMonitors` on RDP, and follows monitor DPI changes immediately via `OnDpiChanged`.
+- **RD Gateway support** (`2567A`): `--rd-gateway <host>` / `--rd-gateway-user <user>` (or via Roda's session JSON) configures `TransportSettings2` on the native RDP control.
+- **Opt-in zero-install LAN browser viewer** (`2578A`, `2912A`): `--web-port <port>` or the opt-in checkbox in `--host-mode` serves a self-contained HTML5 + WebCodecs H.264 viewer on LAN/Tailscale (off by default, zero external URLs or admin rights required).
+
 ## Build
 
 ```powershell
