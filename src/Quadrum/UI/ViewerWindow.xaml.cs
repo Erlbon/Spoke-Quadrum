@@ -25,8 +25,11 @@ public partial class ViewerWindow : Window
 {
     private readonly SessionLaunchOptions _options;
     private readonly DispatcherTimer _resizeDebounce;
+    private readonly DispatcherTimer _chromeAutoHideTimer;
+    private readonly FullscreenKeyboardHook _keyboardHook = new();
     private ViewerScaleMode _scaleMode;
     private bool _isFullScreen;
+    private int _openMenuCount;
     private Rect _restoreBounds;
     private WindowState _restoreState;
     private int _remoteWidth;
@@ -52,9 +55,22 @@ public partial class ViewerWindow : Window
         _activeRemoteWindowId = options.RemoteWindowId;
         InitializeComponent();
 
-        // Single-shot resize debounce timer (never runs while idle)
+        // Single-shot timers (never run while idle)
         _resizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
         _resizeDebounce.Tick += OnResizeDebounceTick;
+
+        _chromeAutoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _chromeAutoHideTimer.Tick += OnChromeAutoHideTick;
+
+        _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (!_isFullScreen) return;
+            if (ChromeHost.Visibility == Visibility.Visible)
+                TuckFullScreenChrome();
+            else
+                RevealFullScreenChrome();
+        });
+        _keyboardHook.KeyIntercepted += args => Dispatcher.BeginInvoke(() => ForwardHookKey(args.VirtualKeyCode, args.IsUp));
 
         Title = options.SingleApp && !string.IsNullOrWhiteSpace(options.MachineBadge)
             ? $"{options.DisplayTitle} ({options.MachineBadge})"
@@ -82,6 +98,8 @@ public partial class ViewerWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
+        Activated += (_, _) => UpdateFullScreenKeyCapture();
+        Deactivated += (_, _) => DisengageFullScreenKeyCapture();
         Closing += OnClosing;
     }
 
@@ -104,6 +122,8 @@ public partial class ViewerWindow : Window
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         WindowIdentity.DisableWindowsRounding(hwnd);
         WindowIdentity.SetAppUserModelId(hwnd, _options.EffectiveAppUserModelId);
+        _keyboardHook.Attach(hwnd);
+        UpdateFullScreenKeyCapture();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -161,45 +181,67 @@ public partial class ViewerWindow : Window
 
     private void StartRdpSession()
     {
+        if (_rdpHost != null)
+        {
+            RdpSurfaceHost.Content = null;
+            _rdpHost.Dispose();
+            _rdpHost = null;
+        }
+
         RemoteImage.Visibility = Visibility.Collapsed;
         RdpSurfaceHost.Visibility = Visibility.Visible;
+        ReconnectStrip.Visibility = Visibility.Collapsed;
         PlaceholderText.Text = $"Connecting to {_options.DisplayTitle} via RDP…";
+        PlaceholderText.Visibility = Visibility.Visible;
 
-        _rdpHost = new RdpSessionHost(_options);
-        RdpSurfaceHost.Content = _rdpHost.Element;
+        var host = new RdpSessionHost(_options);
+        _rdpHost = host;
+        RdpSurfaceHost.Content = host.Element;
 
-        _rdpHost.Connected += () => Dispatcher.BeginInvoke(() =>
+        host.Connected += () => Dispatcher.BeginInvoke(() =>
         {
+            if (!ReferenceEquals(_rdpHost, host)) return;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
             PlaceholderText.Visibility = Visibility.Collapsed;
             ReconnectStrip.Visibility = Visibility.Collapsed;
+            if (_isFullScreen && !ChromeHost.IsMouseOver && _openMenuCount == 0)
+                TuckFullScreenChrome();
+            else
+                UpdateFullScreenKeyCapture();
         });
 
-        _rdpHost.AutoReconnecting += attempt => Dispatcher.BeginInvoke(() =>
+        host.AutoReconnecting += attempt => Dispatcher.BeginInvoke(() =>
         {
+            if (!ReferenceEquals(_rdpHost, host)) return;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
             ReconnectText.Text = $"Reconnecting to {_options.DisplayTitle}… try {attempt}";
             StopReconnectButton.Visibility = Visibility.Visible;
             ReconnectNowButton.Visibility = Visibility.Collapsed;
-            ReconnectStrip.Visibility = Visibility.Visible;
-            ChromeHost.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
         });
 
-        _rdpHost.Disconnected += (message, exitCode) => Dispatcher.BeginInvoke(() =>
+        host.FullScreenRequested += fs => Dispatcher.BeginInvoke(() =>
         {
+            if (!ReferenceEquals(_rdpHost, host)) return;
+            SetFullScreen(fs);
+        });
+
+        host.Disconnected += (message, exitCode) => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_rdpHost, host)) return;
             ExitCode = exitCode;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
             ReconnectText.Text = message;
             StopReconnectButton.Visibility = Visibility.Collapsed;
             ReconnectNowButton.Visibility = Visibility.Visible;
-            ReconnectStrip.Visibility = Visibility.Visible;
-            ChromeHost.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
         });
 
         try
         {
             var (wPx, hPx, dpiPct) = GetViewportPixels();
-            _rdpHost.Connect(wPx, hPx, dpiPct);
+            host.Connect(wPx, hPx, dpiPct);
+            UpdateFullScreenKeyCapture();
         }
         catch (Exception ex)
         {
@@ -294,8 +336,7 @@ public partial class ViewerWindow : Window
                         ReconnectText.Text = err ?? $"Could not connect to {_options.DisplayTitle}.";
                         StopReconnectButton.Visibility = Visibility.Collapsed;
                         ReconnectNowButton.Visibility = Visibility.Visible;
-                        ReconnectStrip.Visibility = Visibility.Visible;
-                        ChromeHost.Visibility = Visibility.Visible;
+                        ShowReconnectBanner();
                     });
                 }
                 return false;
@@ -314,6 +355,10 @@ public partial class ViewerWindow : Window
                 ReconnectStrip.Visibility = Visibility.Collapsed;
                 if (string.IsNullOrWhiteSpace(_options.Title) && !string.IsNullOrWhiteSpace(_quadrumClient.RemoteHostName))
                     TitleText.Text = _quadrumClient.RemoteHostName;
+                if (_isFullScreen && !ChromeHost.IsMouseOver && _openMenuCount == 0)
+                    TuckFullScreenChrome();
+                else
+                    UpdateFullScreenKeyCapture();
             });
             return true;
         }
@@ -331,8 +376,7 @@ public partial class ViewerWindow : Window
                     ReconnectText.Text = ex.Message;
                     StopReconnectButton.Visibility = Visibility.Collapsed;
                     ReconnectNowButton.Visibility = Visibility.Visible;
-                    ReconnectStrip.Visibility = Visibility.Visible;
-                    ChromeHost.Visibility = Visibility.Visible;
+                    ShowReconnectBanner();
                 });
             }
             return false;
@@ -358,8 +402,7 @@ public partial class ViewerWindow : Window
                     ReconnectText.Text = $"Lost connection to {_options.DisplayTitle} ({reason}).";
                     StopReconnectButton.Visibility = Visibility.Collapsed;
                     ReconnectNowButton.Visibility = Visibility.Visible;
-                    ReconnectStrip.Visibility = Visibility.Visible;
-                    ChromeHost.Visibility = Visibility.Visible;
+                    ShowReconnectBanner();
                 });
                 return;
             }
@@ -372,8 +415,7 @@ public partial class ViewerWindow : Window
                 ReconnectText.Text = banner;
                 StopReconnectButton.Visibility = Visibility.Visible;
                 ReconnectNowButton.Visibility = Visibility.Collapsed;
-                ReconnectStrip.Visibility = Visibility.Visible;
-                ChromeHost.Visibility = Visibility.Visible;
+                ShowReconnectBanner();
             });
 
             try { await Task.Delay(delay.Value, ct).ConfigureAwait(false); }
@@ -410,6 +452,10 @@ public partial class ViewerWindow : Window
             PlaceholderText.Text = "Waiting for screen…";
             if (!string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(_options.Title))
                 TitleText.Text = name;
+            if (_isFullScreen && !ChromeHost.IsMouseOver && _openMenuCount == 0)
+                TuckFullScreenChrome();
+            else
+                UpdateFullScreenKeyCapture();
         });
 
         _vncDriver.Reconnecting += (banner, canStop) => Dispatcher.BeginInvoke(() =>
@@ -419,8 +465,7 @@ public partial class ViewerWindow : Window
             ReconnectText.Text = banner;
             StopReconnectButton.Visibility = canStop ? Visibility.Visible : Visibility.Collapsed;
             ReconnectNowButton.Visibility = Visibility.Collapsed;
-            ReconnectStrip.Visibility = Visibility.Visible;
-            ChromeHost.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
         });
 
         _vncDriver.Ended += (message, exitCode) => Dispatcher.BeginInvoke(() =>
@@ -431,8 +476,7 @@ public partial class ViewerWindow : Window
             ReconnectText.Text = message;
             StopReconnectButton.Visibility = Visibility.Collapsed;
             ReconnectNowButton.Visibility = Visibility.Visible;
-            ReconnectStrip.Visibility = Visibility.Visible;
-            ChromeHost.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
         });
 
         _vncDriver.Start();
@@ -509,12 +553,12 @@ public partial class ViewerWindow : Window
                 WindowState = WindowState.Maximized;
             }
 
-            ChromeHost.Visibility = Visibility.Collapsed;
-            TopBorderlineTrigger.Visibility = Visibility.Visible;
+            TuckFullScreenChrome();
             FullScreenButton.Content = "Windowed";
         }
         else
         {
+            _chromeAutoHideTimer.Stop();
             ResizeMode = ResizeMode.CanResize;
             WindowState = _restoreState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
             if (_restoreBounds.Width >= MinWidth && _restoreBounds.Height >= MinHeight)
@@ -527,9 +571,125 @@ public partial class ViewerWindow : Window
             ChromeHost.Visibility = Visibility.Visible;
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
             FullScreenButton.Content = "Full screen";
+            UpdateFullScreenKeyCapture();
         }
+    }
 
-        _rdpHost?.SetFullScreenKeyboardCapture(enable);
+    private void RevealFullScreenChrome()
+    {
+        _chromeAutoHideTimer.Stop();
+        TopBorderlineTrigger.Visibility = Visibility.Collapsed;
+        ChromeHost.Visibility = Visibility.Visible;
+        // 2564A: Revealing chrome via borderline or Ctrl+Alt+Home gives Roda back its keys and bars.
+        UpdateFullScreenKeyCapture();
+    }
+
+    private void TuckFullScreenChrome()
+    {
+        _chromeAutoHideTimer.Stop();
+        if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0)
+        {
+            UpdateFullScreenKeyCapture();
+            return;
+        }
+        ChromeHost.Visibility = Visibility.Collapsed;
+        TopBorderlineTrigger.Visibility = Visibility.Visible;
+        UpdateFullScreenKeyCapture();
+    }
+
+    private void ShowReconnectBanner()
+    {
+        _chromeAutoHideTimer.Stop();
+        TopBorderlineTrigger.Visibility = Visibility.Collapsed;
+        ReconnectStrip.Visibility = Visibility.Visible;
+        ChromeHost.Visibility = Visibility.Visible;
+        UpdateFullScreenKeyCapture();
+    }
+
+    private void OnChromeAutoHideTick(object? sender, EventArgs e)
+    {
+        _chromeAutoHideTimer.Stop();
+        if (_isFullScreen && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
+            TuckFullScreenChrome();
+    }
+
+    private void ChromeHost_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _chromeAutoHideTimer.Stop();
+    }
+
+    private void ChromeHost_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_isFullScreen && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
+        {
+            _chromeAutoHideTimer.Stop();
+            _chromeAutoHideTimer.Start();
+        }
+    }
+
+    private void UpdateFullScreenKeyCapture()
+    {
+        bool captureActive = _isFullScreen
+            && IsActive
+            && ChromeHost.Visibility != Visibility.Visible;
+
+        if (_rdpHost != null)
+        {
+            _rdpHost.SetFullScreenKeyboardCapture(captureActive);
+            // For RDP, native mstscax captures Windows keys under KeyboardHookMode=2 + FullScreen=true;
+            // the hook only watches Ctrl+Alt+Home so Roda always reclaims keys/bars even over the child HWND.
+            FlushReleasedHookKeys(_keyboardHook.SetEngaged(captureActive, captureSystemKeys: false));
+        }
+        else
+        {
+            bool captureSystemKeys = captureActive && (_vncDriver != null || _quadrumClient != null);
+            FlushReleasedHookKeys(_keyboardHook.SetEngaged(captureActive, captureSystemKeys));
+        }
+    }
+
+    private void DisengageFullScreenKeyCapture()
+    {
+        _rdpHost?.SetFullScreenKeyboardCapture(false);
+        FlushReleasedHookKeys(_keyboardHook.SetEngaged(false, captureSystemKeys: false));
+    }
+
+    private void ForwardHookKey(uint vkCode, bool isUp)
+    {
+        if (_vncDriver != null)
+        {
+            var key = KeyInterop.KeyFromVirtualKey((int)vkCode);
+            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
+            if (sym.HasValue)
+                _vncDriver.SendKey(sym.Value, !isUp);
+        }
+        else if (_quadrumClient != null && vkCode is > 0 and <= 0xFF)
+        {
+            _quadrumClient.SendKey((ushort)vkCode, !isUp);
+        }
+    }
+
+    private void FlushReleasedHookKeys(uint[] heldVkCodes)
+    {
+        foreach (uint vk in heldVkCodes)
+            ForwardHookKey(vk, isUp: true);
+    }
+
+    private void TrackContextMenu(ContextMenu menu)
+    {
+        menu.Opened += (_, _) =>
+        {
+            _openMenuCount++;
+            _chromeAutoHideTimer.Stop();
+        };
+        menu.Closed += (_, _) =>
+        {
+            _openMenuCount = Math.Max(0, _openMenuCount - 1);
+            if (_isFullScreen && _openMenuCount == 0 && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible)
+            {
+                _chromeAutoHideTimer.Stop();
+                _chromeAutoHideTimer.Start();
+            }
+        };
     }
 
     private void TopChromeBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -547,7 +707,7 @@ public partial class ViewerWindow : Window
     private void TopBorderlineTrigger_MouseEnter(object sender, MouseEventArgs e)
     {
         if (_isFullScreen)
-            ChromeHost.Visibility = Visibility.Visible;
+            RevealFullScreenChrome();
     }
 
     private async void AppsButton_Click(object sender, RoutedEventArgs e)
@@ -590,6 +750,7 @@ public partial class ViewerWindow : Window
             menu.Items.Add(item);
         }
 
+        TrackContextMenu(menu);
         menu.IsOpen = true;
     }
 
@@ -626,6 +787,7 @@ public partial class ViewerWindow : Window
             Add("Win + D", RemoteShortcut.WinD);
             Add("Win + R", RemoteShortcut.WinR);
         }
+        TrackContextMenu(menu);
         menu.IsOpen = true;
     }
 
@@ -674,9 +836,7 @@ public partial class ViewerWindow : Window
         }
         if (_rdpHost != null)
         {
-            ReconnectStrip.Visibility = Visibility.Collapsed;
-            var (wPx, hPx, dpiPct) = GetViewportPixels();
-            _rdpHost.Connect(wPx, hPx, dpiPct);
+            StartRdpSession();
         }
     }
 
@@ -710,10 +870,10 @@ public partial class ViewerWindow : Window
 
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_isFullScreen && ChromeHost.Visibility == Visibility.Visible && ReconnectStrip.Visibility != Visibility.Visible)
+        if (_isFullScreen && ChromeHost.Visibility == Visibility.Visible && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
         {
             if (e.GetPosition(ViewportGrid).Y > 40)
-                ChromeHost.Visibility = Visibility.Collapsed;
+                TuckFullScreenChrome();
         }
 
         if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
@@ -793,7 +953,12 @@ public partial class ViewerWindow : Window
             (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt))
         {
             if (_isFullScreen)
-                ChromeHost.Visibility = ChromeHost.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            {
+                if (ChromeHost.Visibility == Visibility.Visible)
+                    TuckFullScreenChrome();
+                else
+                    RevealFullScreenChrome();
+            }
             e.Handled = true;
             return;
         }
@@ -875,11 +1040,15 @@ public partial class ViewerWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _resizeDebounce.Stop();
+        _chromeAutoHideTimer.Stop();
+        _keyboardHook.Dispose();
         _quadrumUserDisconnected = true;
         _quadrumCts?.Cancel();
         _quadrumClient?.Dispose();
         _quadrumCts?.Dispose();
+        RdpSurfaceHost.Content = null;
         _rdpHost?.Dispose();
+        _rdpHost = null;
         _loopbackDriver?.Dispose();
         _videoRenderer?.Dispose();
         _vncDriver?.Dispose();
