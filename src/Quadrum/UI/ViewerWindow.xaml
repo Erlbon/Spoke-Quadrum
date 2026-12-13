@@ -144,6 +144,20 @@
                                 AutomationProperties.Name="Toggle remote audio"
                                 Margin="0,0,4,0"
                                 Click="AudioButton_Click" />
+                        <Button x:Name="CopyButton"
+                                Content="Copy"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RodaRaisedButton}"
+                                AutomationProperties.Name="Copy terminal selection"
+                                Margin="0,0,4,0"
+                                Click="CopyButton_Click" />
+                        <Button x:Name="PasteButton"
+                                Content="Paste"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RodaRaisedButton}"
+                                AutomationProperties.Name="Paste into terminal"
+                                Margin="0,0,4,0"
+                                Click="PasteButton_Click" />
                         <Button x:Name="SendKeysButton"
                                 Content="Send keys"
                                 Style="{StaticResource RodaRaisedButton}"
@@ -233,6 +247,13 @@
                        IsHitTestVisible="False" />
 
                 <ContentControl x:Name="RdpSurfaceHost"
+                                Visibility="Collapsed"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch" />
+
+                <ContentControl x:Name="TerminalSurfaceHost"
                                 Visibility="Collapsed"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch"

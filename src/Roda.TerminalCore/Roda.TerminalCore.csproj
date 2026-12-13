@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Roda.TerminalCore</AssemblyName>
+    <RootNamespace>Roda.TerminalCore</RootNamespace>
+    <!-- Pure managed VT + ConPTY/POSIX PTY slice from RoyalTerminal (MIT, commit c6e37fa). -->
+    <NoWarn>$(NoWarn);CS1591;CA1416</NoWarn>
+  </PropertyGroup>
+</Project>

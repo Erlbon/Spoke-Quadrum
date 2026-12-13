@@ -10,8 +10,10 @@ using Quadrum.Core.Protocol;
 using Quadrum.Media;
 using Quadrum.Peer;
 using Quadrum.Rdp;
+using Quadrum.Terminal;
 using Quadrum.Vnc;
 using Quadrum.Win32;
+using Roda.TerminalCore;
 
 namespace Quadrum.UI;
 
@@ -38,6 +40,8 @@ public partial class ViewerWindow : Window
     private VncRenderTarget? _vncTarget;
     private VncSessionDriver? _vncDriver;
     private RdpSessionHost? _rdpHost;
+    private TerminalEngineSession? _terminalSession;
+    private WpfTerminalControl? _terminalControl;
     private VideoDisplayRenderer? _videoRenderer;
     private LoopbackCaptureDriver? _loopbackDriver;
     private QuadrumPeerClient? _quadrumClient;
@@ -81,8 +85,20 @@ public partial class ViewerWindow : Window
             SessionProtocol.Rdp => "RDP",
             SessionProtocol.Quadrum => "Quadrum",
             SessionProtocol.Loopback => "Loopback",
+            SessionProtocol.Ssh => "SSH",
+            SessionProtocol.Wsl => "WSL",
             _ => "VNC",
         };
+
+        if (options.ParsedProtocol is SessionProtocol.Ssh or SessionProtocol.Wsl)
+        {
+            AppsButton.Visibility = Visibility.Collapsed;
+            AudioButton.Visibility = Visibility.Collapsed;
+            SendKeysButton.Visibility = Visibility.Collapsed;
+            ScaleButton.Visibility = Visibility.Collapsed;
+            CopyButton.Visibility = Visibility.Visible;
+            PasteButton.Visibility = Visibility.Visible;
+        }
 
         ApplySingleAppChrome(options.SingleApp, options.MachineBadge);
         ApplyScaleMode();
@@ -142,6 +158,10 @@ public partial class ViewerWindow : Window
                 break;
             case SessionProtocol.Quadrum:
                 StartQuadrumSession();
+                break;
+            case SessionProtocol.Ssh:
+            case SessionProtocol.Wsl:
+                StartTerminalSession();
                 break;
             default:
                 StartVncSession();
@@ -797,6 +817,99 @@ public partial class ViewerWindow : Window
         ApplyScaleMode();
     }
 
+    private void CopyButton_Click(object sender, RoutedEventArgs e)
+    {
+        _terminalControl?.CopySelection();
+        _terminalControl?.Focus();
+    }
+
+    private void PasteButton_Click(object sender, RoutedEventArgs e)
+    {
+        _terminalControl?.PasteClipboard();
+        _terminalControl?.Focus();
+    }
+
+    private void StartTerminalSession()
+    {
+        DisposeTerminalSession();
+
+        RemoteImage.Visibility = Visibility.Collapsed;
+        RdpSurfaceHost.Visibility = Visibility.Collapsed;
+        TerminalSurfaceHost.Visibility = Visibility.Visible;
+        ReconnectStrip.Visibility = Visibility.Collapsed;
+        PlaceholderText.Visibility = Visibility.Collapsed;
+
+        bool isDark = _options.ParsedTheme == ViewerTheme.Dark;
+        uint bg = isDark ? 0xFF0E121Au : 0xFF141923u;
+        uint fg = 0xFFE6E9EFu;
+
+        TerminalLaunchSpec spec = _options.ParsedProtocol == SessionProtocol.Wsl
+            ? TerminalCommandBuilder.ForWsl(
+                distribution: _options.WslDistro,
+                username: _options.Username,
+                workingDirectory: _options.WorkingDirectory,
+                title: _options.Title != "Remote session" ? _options.Title : null)
+            : TerminalCommandBuilder.ForSsh(
+                host: _options.Host,
+                port: _options.Port,
+                username: _options.Username,
+                jumpHost: _options.SshJumpHost ?? (_options.Gateway?.Kind == "ssh" ? _options.Gateway.Host : null),
+                title: _options.Title != "Remote session" ? _options.Title : null);
+
+        var session = new TerminalEngineSession(columns: 100, rows: 30, defaultForeground: fg, defaultBackground: bg);
+        var control = new WpfTerminalControl(session, fontSize: 13.5);
+        _terminalSession = session;
+        _terminalControl = control;
+        TerminalSurfaceHost.Content = control;
+
+        TitleText.Text = spec.DisplayName;
+        Title = spec.DisplayName;
+
+        session.TitleChanged += t => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_terminalSession, session) || string.IsNullOrWhiteSpace(t)) return;
+            TitleText.Text = t;
+            Title = t;
+        });
+
+        session.ProcessExited += code => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_terminalSession, session)) return;
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+            ReconnectText.Text = $"{spec.DisplayName} ended (exit code {code}).";
+            StopReconnectButton.Visibility = Visibility.Collapsed;
+            ReconnectNowButton.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
+        });
+
+        try
+        {
+            session.StartPty(spec);
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
+            control.Focus();
+            Keyboard.Focus(control);
+        }
+        catch (Exception ex)
+        {
+            ExitCode = QuadrumExitCodes.ConnectFailed;
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+            session.FeedOutputText($"\r\nCould not start '{spec.Executable}': {ex.Message}\r\n");
+            ReconnectText.Text = $"Could not start {spec.DisplayName}: {ex.Message}";
+            StopReconnectButton.Visibility = Visibility.Collapsed;
+            ReconnectNowButton.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
+        }
+    }
+
+    private void DisposeTerminalSession()
+    {
+        TerminalSurfaceHost.Content = null;
+        _terminalControl?.Dispose();
+        _terminalControl = null;
+        _terminalSession?.Dispose();
+        _terminalSession = null;
+    }
+
     private void FullScreenButton_Click(object sender, RoutedEventArgs e) => SetFullScreen(!_isFullScreen);
 
     private void DisconnectButton_Click(object sender, RoutedEventArgs e)
@@ -837,6 +950,11 @@ public partial class ViewerWindow : Window
         if (_rdpHost != null)
         {
             StartRdpSession();
+            return;
+        }
+        if (_options.ParsedProtocol is SessionProtocol.Ssh or SessionProtocol.Wsl)
+        {
+            StartTerminalSession();
         }
     }
 
@@ -1049,6 +1167,7 @@ public partial class ViewerWindow : Window
         RdpSurfaceHost.Content = null;
         _rdpHost?.Dispose();
         _rdpHost = null;
+        DisposeTerminalSession();
         _loopbackDriver?.Dispose();
         _videoRenderer?.Dispose();
         _vncDriver?.Dispose();

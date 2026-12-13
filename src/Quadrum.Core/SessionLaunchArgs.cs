@@ -9,6 +9,8 @@ public enum SessionProtocol
     Rdp,
     Quadrum,
     Loopback,
+    Ssh,
+    Wsl,
 }
 
 public enum ViewerTheme
@@ -85,6 +87,15 @@ public sealed class SessionLaunchOptions
     /// <summary>Optional parent Roda PID so Quadrum can detect orphan/host metadata.</summary>
     public int ParentPid { get; set; }
 
+    /// <summary>Optional SSH ProxyJump host (-J, card 2567A; never holds passwords, 1810C).</summary>
+    public string? SshJumpHost { get; set; }
+
+    /// <summary>Optional WSL distribution name for --protocol wsl (-d).</summary>
+    public string? WslDistro { get; set; }
+
+    /// <summary>Optional initial working directory for WSL/terminal sessions.</summary>
+    public string? WorkingDirectory { get; set; }
+
     /// <summary>For loopback self-test mode: optional HWND (decimal or 0x hex) to capture; 0 = primary desktop.</summary>
     public long LoopbackHwnd { get; set; }
 
@@ -94,6 +105,8 @@ public sealed class SessionLaunchOptions
         "rdp" => SessionProtocol.Rdp,
         "quadrum" => SessionProtocol.Quadrum,
         "loopback" => SessionProtocol.Loopback,
+        "ssh" => SessionProtocol.Ssh,
+        "wsl" => SessionProtocol.Wsl,
         _ => SessionProtocol.Vnc,
     };
 
@@ -125,6 +138,8 @@ public sealed class SessionLaunchOptions
     {
         SessionProtocol.Rdp => 3389,
         SessionProtocol.Quadrum => 39481,
+        SessionProtocol.Ssh => 22,
+        SessionProtocol.Wsl => 0,
         _ => 5900,
     };
 
@@ -292,6 +307,18 @@ public static class SessionLaunchParser
                         opts.Gateway.User = gwUser.Trim();
                     }
                     break;
+                case "--ssh-jump":
+                case "--jump-host":
+                    opts.SshJumpHost = Next();
+                    break;
+                case "--wsl-distro":
+                case "--distro":
+                    opts.WslDistro = Next();
+                    break;
+                case "--workdir":
+                case "--cwd":
+                    opts.WorkingDirectory = Next();
+                    break;
                 case "--parent-pid":
                     if (int.TryParse(Next(), out int ppid) && ppid > 0)
                         opts.ParentPid = ppid;
@@ -339,6 +366,9 @@ public static class SessionLaunchParser
                 opts.Gateway ??= fromFile.Gateway;
                 if (opts.WebPort == 0 && fromFile.WebPort is >= 1 and <= 65535) opts.WebPort = fromFile.WebPort;
                 opts.ConfigDir ??= fromFile.ConfigDir;
+                opts.SshJumpHost ??= fromFile.SshJumpHost;
+                opts.WslDistro ??= fromFile.WslDistro;
+                opts.WorkingDirectory ??= fromFile.WorkingDirectory;
                 if (opts.ParentPid == 0) opts.ParentPid = fromFile.ParentPid;
                 if (opts.LoopbackHwnd == 0) opts.LoopbackHwnd = fromFile.LoopbackHwnd;
             }
@@ -358,7 +388,7 @@ public static class SessionLaunchParser
         if (!sawPort)
             opts.Port = SessionLaunchOptions.DefaultPortFor(opts.ParsedProtocol);
 
-        if (opts.ParsedProtocol is SessionProtocol.Vnc or SessionProtocol.Rdp or SessionProtocol.Quadrum)
+        if (opts.ParsedProtocol is SessionProtocol.Vnc or SessionProtocol.Rdp or SessionProtocol.Quadrum or SessionProtocol.Ssh)
         {
             if (string.IsNullOrWhiteSpace(opts.Host))
                 return (null, $"A {opts.ParsedProtocol} session requires a host address.");

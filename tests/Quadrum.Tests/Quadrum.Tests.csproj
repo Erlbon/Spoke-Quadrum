@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Quadrum.Core\Quadrum.Core.csproj" />
     <ProjectReference Include="..\..\src\Quadrum\Quadrum.csproj" />
+    <ProjectReference Include="..\..\src\Roda.TerminalCore\Roda.TerminalCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>

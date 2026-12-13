@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Roda.TerminalCore/Roda.TerminalCore.csproj" />
     <Project Path="src/Quadrum.Core/Quadrum.Core.csproj" />
     <Project Path="src/Quadrum/Quadrum.csproj" />
   </Folder>
