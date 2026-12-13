@@ -3,10 +3,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using MarcusW.VncClient;
 using Quadrum.Core;
+using Quadrum.Core.Protocol;
 using Quadrum.Media;
+using Quadrum.Peer;
+using Quadrum.Rdp;
 using Quadrum.Vnc;
 using Quadrum.Win32;
 
@@ -15,11 +18,13 @@ namespace Quadrum.UI;
 /// <summary>
 /// Roda-styled remote session window implementing cards 2913A (thin 28 px top chrome, auto-tucked in full screen),
 /// 2914A (single-app accent double rule + machine badge + AppUserModelID), 2915A / 2565A (dimmed last frame + top
-/// reconnect strip), and 2564A (Ctrl+Alt+Home or top borderline reveals chrome in full screen).
+/// reconnect strip), 2564A (Ctrl+Alt+Home or top borderline reveals chrome in full screen), and 2566A (cert trust).
+/// Supports VNC, native RDP (MsRdpEx ActiveX), Quadrum LAN/Tailscale H.264/HEVC+AAC, and Media Foundation loopback.
 /// </summary>
 public partial class ViewerWindow : Window
 {
     private readonly SessionLaunchOptions _options;
+    private readonly DispatcherTimer _resizeDebounce;
     private ViewerScaleMode _scaleMode;
     private bool _isFullScreen;
     private Rect _restoreBounds;
@@ -29,8 +34,14 @@ public partial class ViewerWindow : Window
 
     private VncRenderTarget? _vncTarget;
     private VncSessionDriver? _vncDriver;
+    private RdpSessionHost? _rdpHost;
     private VideoDisplayRenderer? _videoRenderer;
     private LoopbackCaptureDriver? _loopbackDriver;
+    private QuadrumPeerClient? _quadrumClient;
+    private CancellationTokenSource? _quadrumCts;
+    private bool _quadrumUserDisconnected;
+    private string? _quadrumSessionPin;
+    private uint _activeRemoteWindowId;
 
     public int ExitCode { get; private set; } = QuadrumExitCodes.NormalClose;
 
@@ -38,30 +49,54 @@ public partial class ViewerWindow : Window
     {
         _options = options;
         _scaleMode = options.ParsedScale;
+        _activeRemoteWindowId = options.RemoteWindowId;
         InitializeComponent();
+
+        // Single-shot resize debounce timer (never runs while idle)
+        _resizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
+        _resizeDebounce.Tick += OnResizeDebounceTick;
 
         Title = options.SingleApp && !string.IsNullOrWhiteSpace(options.MachineBadge)
             ? $"{options.DisplayTitle} ({options.MachineBadge})"
             : options.DisplayTitle;
         TitleText.Text = options.DisplayTitle;
-        ProtocolTagText.Text = options.ParsedProtocol == SessionProtocol.Loopback ? "Loopback" : "VNC";
-
-        // 2914A: Single-app seamless remote window identity
-        if (options.SingleApp)
+        ProtocolTagText.Text = options.ParsedProtocol switch
         {
-            SingleAppTopRule.Visibility = Visibility.Visible;
-            if (!string.IsNullOrWhiteSpace(options.MachineBadge))
-            {
-                MachineBadgeText.Text = options.MachineBadge.Trim();
-                MachineBadgeBorder.Visibility = Visibility.Visible;
-            }
-        }
+            SessionProtocol.Rdp => "RDP",
+            SessionProtocol.Quadrum => "Quadrum",
+            SessionProtocol.Loopback => "Loopback",
+            _ => "VNC",
+        };
 
+        ApplySingleAppChrome(options.SingleApp, options.MachineBadge);
         ApplyScaleMode();
+
+        ViewportGrid.SizeChanged += (_, _) =>
+        {
+            if (_rdpHost != null || (_quadrumClient != null && _activeRemoteWindowId != 0))
+            {
+                _resizeDebounce.Stop();
+                _resizeDebounce.Start();
+            }
+        };
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closing += OnClosing;
+    }
+
+    private void ApplySingleAppChrome(bool singleApp, string? badge)
+    {
+        SingleAppTopRule.Visibility = singleApp ? Visibility.Visible : Visibility.Collapsed;
+        if (singleApp && !string.IsNullOrWhiteSpace(badge))
+        {
+            MachineBadgeText.Text = badge.Trim();
+            MachineBadgeBorder.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            MachineBadgeBorder.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -77,10 +112,265 @@ public partial class ViewerWindow : Window
         if (_options.FullScreen)
             SetFullScreen(true);
 
-        if (_options.ParsedProtocol == SessionProtocol.Loopback)
-            StartLoopbackSession();
-        else
-            StartVncSession();
+        switch (_options.ParsedProtocol)
+        {
+            case SessionProtocol.Loopback:
+                StartLoopbackSession();
+                break;
+            case SessionProtocol.Rdp:
+                StartRdpSession();
+                break;
+            case SessionProtocol.Quadrum:
+                StartQuadrumSession();
+                break;
+            default:
+                StartVncSession();
+                break;
+        }
+    }
+
+    private (int WidthPx, int HeightPx, uint DpiPercent) GetViewportPixels()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        int w = Math.Max(640, (int)Math.Round(Math.Max(640, ViewportGrid.ActualWidth) * dpi.DpiScaleX));
+        int h = Math.Max(480, (int)Math.Round(Math.Max(480, ViewportGrid.ActualHeight) * dpi.DpiScaleY));
+        uint scalePct = (uint)Math.Clamp(Math.Round(dpi.DpiScaleX * 100.0), 100, 500);
+        return (w, h, scalePct);
+    }
+
+    private void OnResizeDebounceTick(object? sender, EventArgs e)
+    {
+        _resizeDebounce.Stop();
+        var (wPx, hPx, dpiPct) = GetViewportPixels();
+        _rdpHost?.TryUpdateDisplay((uint)wPx, (uint)hPx, dpiPct);
+
+        if (_quadrumClient != null && _activeRemoteWindowId != 0)
+            _quadrumClient.SendResize(wPx, hPx);
+    }
+
+    private void StartRdpSession()
+    {
+        RemoteImage.Visibility = Visibility.Collapsed;
+        RdpSurfaceHost.Visibility = Visibility.Visible;
+        PlaceholderText.Text = $"Connecting to {_options.DisplayTitle} via RDP…";
+
+        _rdpHost = new RdpSessionHost(_options);
+        RdpSurfaceHost.Content = _rdpHost.Element;
+
+        _rdpHost.Connected += () => Dispatcher.BeginInvoke(() =>
+        {
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
+            PlaceholderText.Visibility = Visibility.Collapsed;
+            ReconnectStrip.Visibility = Visibility.Collapsed;
+        });
+
+        _rdpHost.AutoReconnecting += attempt => Dispatcher.BeginInvoke(() =>
+        {
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+            ReconnectText.Text = $"Reconnecting to {_options.DisplayTitle}… try {attempt}";
+            StopReconnectButton.Visibility = Visibility.Visible;
+            ReconnectNowButton.Visibility = Visibility.Collapsed;
+            ReconnectStrip.Visibility = Visibility.Visible;
+            ChromeHost.Visibility = Visibility.Visible;
+        });
+
+        _rdpHost.Disconnected += (message, exitCode) => Dispatcher.BeginInvoke(() =>
+        {
+            ExitCode = exitCode;
+            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+            ReconnectText.Text = message;
+            StopReconnectButton.Visibility = Visibility.Collapsed;
+            ReconnectNowButton.Visibility = Visibility.Visible;
+            ReconnectStrip.Visibility = Visibility.Visible;
+            ChromeHost.Visibility = Visibility.Visible;
+        });
+
+        try
+        {
+            var (wPx, hPx, dpiPct) = GetViewportPixels();
+            _rdpHost.Connect(wPx, hPx, dpiPct);
+        }
+        catch (Exception ex)
+        {
+            ExitCode = QuadrumExitCodes.ConnectFailed;
+            PlaceholderText.Text = $"Could not start Remote Desktop: {ex.Message}";
+            PlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void StartQuadrumSession()
+    {
+        AppsButton.Visibility = Visibility.Visible;
+        AudioButton.Visibility = Visibility.Visible;
+        PlaceholderText.Text = $"Connecting to {_options.DisplayTitle}…";
+
+        _videoRenderer = new VideoDisplayRenderer(Dispatcher)
+        {
+            OnBitmapReplaced = bmp =>
+            {
+                RemoteImage.Source = bmp;
+                PlaceholderText.Visibility = Visibility.Collapsed;
+                StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
+            },
+            OnFrameDecoded = (w, h) =>
+            {
+                _remoteWidth = w;
+                _remoteHeight = h;
+            },
+            OnTelemetryUpdated = t => Dispatcher.BeginInvoke(() =>
+            {
+                ProtocolTagText.Text = $"Quadrum · {t.Fps:0} fps · {t.DecodedWidth}×{t.DecodedHeight}";
+            }),
+        };
+
+        var trustStore = new TrustedHostStore(_options.ConfigDir);
+        _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
+        _quadrumClient.Disconnected += reason => Dispatcher.BeginInvoke(() =>
+        {
+            if (!_quadrumUserDisconnected)
+                _ = ReconnectQuadrumLoopAsync(reason);
+        });
+
+        _quadrumSessionPin = _options.HostPin;
+        _quadrumCts = new CancellationTokenSource();
+        _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+    }
+
+    private async Task<bool> ConnectQuadrumOnceAsync(bool isReconnect, CancellationToken ct)
+    {
+        if (_quadrumClient == null) return false;
+
+        try
+        {
+            var (ok, err) = await _quadrumClient.ConnectAsync(
+                _options.Host,
+                _options.Port,
+                approveCertificate: check => Dispatcher.Invoke(() =>
+                {
+                    var dlg = new CertTrustDialog(_options.DisplayTitle, check) { Owner = this };
+                    return dlg.ShowDialog() == true && dlg.Approved;
+                }),
+                promptPin: () =>
+                {
+                    if (!string.IsNullOrWhiteSpace(_quadrumSessionPin))
+                        return _quadrumSessionPin;
+
+                    string? entered = Dispatcher.Invoke(() =>
+                    {
+                        var dlg = new PasswordDialog(_options.DisplayTitle, $"Access PIN for {_options.DisplayTitle} (never saved):")
+                        {
+                            Owner = this,
+                        };
+                        return dlg.ShowDialog() == true ? dlg.EnteredPassword : null;
+                    });
+                    if (!string.IsNullOrWhiteSpace(entered))
+                        _quadrumSessionPin = entered;
+                    return entered;
+                },
+                ct).ConfigureAwait(false);
+
+            if (!ok)
+            {
+                if (!isReconnect)
+                {
+                    // Clear cached PIN if auth failed so Reconnect now prompts fresh
+                    _quadrumSessionPin = null;
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        ExitCode = QuadrumExitCodes.ConnectFailed;
+                        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+                        RemoteImage.Opacity = 0.45;
+                        ReconnectText.Text = err ?? $"Could not connect to {_options.DisplayTitle}.";
+                        StopReconnectButton.Visibility = Visibility.Collapsed;
+                        ReconnectNowButton.Visibility = Visibility.Visible;
+                        ReconnectStrip.Visibility = Visibility.Visible;
+                        ChromeHost.Visibility = Visibility.Visible;
+                    });
+                }
+                return false;
+            }
+
+            await _quadrumClient.StartStreamAsync(
+                _activeRemoteWindowId,
+                fps: 30,
+                audioEnabled: _options.Devices?.AudioPlayback ?? true,
+                ct).ConfigureAwait(false);
+
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
+                RemoteImage.Opacity = 1.0;
+                ReconnectStrip.Visibility = Visibility.Collapsed;
+                if (string.IsNullOrWhiteSpace(_options.Title) && !string.IsNullOrWhiteSpace(_quadrumClient.RemoteHostName))
+                    TitleText.Text = _quadrumClient.RemoteHostName;
+            });
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (!isReconnect)
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    ExitCode = QuadrumExitCodes.ConnectFailed;
+                    ReconnectText.Text = ex.Message;
+                    StopReconnectButton.Visibility = Visibility.Collapsed;
+                    ReconnectNowButton.Visibility = Visibility.Visible;
+                    ReconnectStrip.Visibility = Visibility.Visible;
+                    ChromeHost.Visibility = Visibility.Visible;
+                });
+            }
+            return false;
+        }
+    }
+
+    private async Task ReconnectQuadrumLoopAsync(string reason)
+    {
+        if (_quadrumCts == null || _quadrumCts.IsCancellationRequested) return;
+        var ct = _quadrumCts.Token;
+        var policy = new ReconnectPolicy(TimeSpan.FromMinutes(2));
+
+        while (!ct.IsCancellationRequested && !_quadrumUserDisconnected)
+        {
+            var delay = policy.NextDelay(DateTimeOffset.UtcNow);
+            if (delay == null)
+            {
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    ExitCode = QuadrumExitCodes.ConnectionLost;
+                    StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+                    RemoteImage.Opacity = 0.45;
+                    ReconnectText.Text = $"Lost connection to {_options.DisplayTitle} ({reason}).";
+                    StopReconnectButton.Visibility = Visibility.Collapsed;
+                    ReconnectNowButton.Visibility = Visibility.Visible;
+                    ReconnectStrip.Visibility = Visibility.Visible;
+                    ChromeHost.Visibility = Visibility.Visible;
+                });
+                return;
+            }
+
+            string banner = policy.BannerText(_options.DisplayTitle);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+                RemoteImage.Opacity = 0.45;
+                ReconnectText.Text = banner;
+                StopReconnectButton.Visibility = Visibility.Visible;
+                ReconnectNowButton.Visibility = Visibility.Collapsed;
+                ReconnectStrip.Visibility = Visibility.Visible;
+                ChromeHost.Visibility = Visibility.Visible;
+            });
+
+            try { await Task.Delay(delay.Value, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+
+            if (await ConnectQuadrumOnceAsync(isReconnect: true, ct).ConfigureAwait(false))
+                return;
+        }
     }
 
     private void StartVncSession()
@@ -132,11 +422,6 @@ public partial class ViewerWindow : Window
             ReconnectNowButton.Visibility = Visibility.Visible;
             ReconnectStrip.Visibility = Visibility.Visible;
             ChromeHost.Visibility = Visibility.Visible;
-
-            if (exitCode == QuadrumExitCodes.ConnectionLost)
-            {
-                // Keep exit code so closing after timeout notifies Roda to alert (2565A / 2560A)
-            }
         });
 
         _vncDriver.Start();
@@ -183,6 +468,7 @@ public partial class ViewerWindow : Window
         bool fit = _scaleMode == ViewerScaleMode.Fit;
         RemoteImage.Stretch = fit ? Stretch.Uniform : Stretch.None;
         ScaleButton.Content = fit ? "Scale: Fit" : "Scale: 1:1";
+        _rdpHost?.SetScaleMode(_scaleMode);
     }
 
     private void SetFullScreen(bool enable)
@@ -216,6 +502,8 @@ public partial class ViewerWindow : Window
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
             FullScreenButton.Content = "Full screen";
         }
+
+        _rdpHost?.SetFullScreenKeyboardCapture(enable);
     }
 
     private void TopChromeBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -236,23 +524,82 @@ public partial class ViewerWindow : Window
             ChromeHost.Visibility = Visibility.Visible;
     }
 
+    private async void AppsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_quadrumClient == null) return;
+        var windows = await _quadrumClient.ListWindowsAsync();
+        var menu = new ContextMenu { PlacementTarget = AppsButton };
+
+        var desktopItem = new MenuItem { Header = "Full desktop", IsChecked = _activeRemoteWindowId == 0 };
+        desktopItem.Click += async (_, _) =>
+        {
+            _activeRemoteWindowId = 0;
+            ApplySingleAppChrome(false, null);
+            TitleText.Text = _options.DisplayTitle;
+            Title = _options.DisplayTitle;
+            await _quadrumClient.StartStreamAsync(0, 30, !_quadrumClient.IsAudioMuted);
+        };
+        menu.Items.Add(desktopItem);
+
+        if (windows.Count > 0)
+            menu.Items.Add(new Separator());
+
+        foreach (var w in windows)
+        {
+            string label = string.IsNullOrWhiteSpace(w.ProcessName) ? w.Title : $"{w.Title} ({w.ProcessName})";
+            var item = new MenuItem { Header = label, IsChecked = _activeRemoteWindowId == w.WindowId };
+            uint wid = w.WindowId;
+            string winTitle = w.Title;
+            item.Click += async (_, _) =>
+            {
+                _activeRemoteWindowId = wid;
+                string badge = !string.IsNullOrWhiteSpace(_options.MachineBadge)
+                    ? _options.MachineBadge!
+                    : _options.DisplayTitle;
+                ApplySingleAppChrome(true, badge);
+                TitleText.Text = winTitle;
+                Title = $"{winTitle} ({badge})";
+                await _quadrumClient.StartStreamAsync(wid, 30, !_quadrumClient.IsAudioMuted);
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    private void AudioButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_quadrumClient == null) return;
+        bool nextMuted = !_quadrumClient.IsAudioMuted;
+        _quadrumClient.SetAudioMuted(nextMuted);
+        AudioButton.Content = nextMuted ? "Audio: Muted" : "Audio: On";
+    }
+
     private void SendKeysButton_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = SendKeysButton };
         void Add(string label, RemoteShortcut sc)
         {
             var item = new MenuItem { Header = label };
-            item.Click += (_, _) => _vncDriver?.SendShortcut(sc);
+            item.Click += (_, _) =>
+            {
+                if (_vncDriver != null) _vncDriver.SendShortcut(sc);
+                else if (_quadrumClient != null) _quadrumClient.SendShortcut(sc);
+                else if (_rdpHost != null && sc == RemoteShortcut.CtrlAltDel) _rdpHost.SendCtrlAltDel();
+            };
             menu.Items.Add(item);
         }
 
         Add("Ctrl + Alt + Del", RemoteShortcut.CtrlAltDel);
-        Add("Ctrl + Shift + Esc", RemoteShortcut.CtrlShiftEsc);
-        menu.Items.Add(new Separator());
-        Add("Alt + Tab", RemoteShortcut.AltTab);
-        Add("Alt + F4", RemoteShortcut.AltF4);
-        Add("Win + D", RemoteShortcut.WinD);
-        Add("Win + R", RemoteShortcut.WinR);
+        if (_rdpHost == null)
+        {
+            Add("Ctrl + Shift + Esc", RemoteShortcut.CtrlShiftEsc);
+            menu.Items.Add(new Separator());
+            Add("Alt + Tab", RemoteShortcut.AltTab);
+            Add("Alt + F4", RemoteShortcut.AltF4);
+            Add("Win + D", RemoteShortcut.WinD);
+            Add("Win + R", RemoteShortcut.WinR);
+        }
         menu.IsOpen = true;
     }
 
@@ -267,16 +614,44 @@ public partial class ViewerWindow : Window
     private void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {
         ExitCode = QuadrumExitCodes.NormalClose;
+        _quadrumUserDisconnected = true;
+        _quadrumCts?.Cancel();
         _vncDriver?.DisconnectByUser();
+        _rdpHost?.DisconnectByUser();
         Close();
     }
 
-    private void StopReconnectButton_Click(object sender, RoutedEventArgs e) => _vncDriver?.StopReconnect();
+    private void StopReconnectButton_Click(object sender, RoutedEventArgs e)
+    {
+        _vncDriver?.StopReconnect();
+        _quadrumCts?.Cancel();
+        if (_rdpHost != null) _rdpHost.DisconnectByUser();
+    }
 
     private void ReconnectNowButton_Click(object sender, RoutedEventArgs e)
     {
         ExitCode = QuadrumExitCodes.NormalClose;
-        _vncDriver?.ReconnectNow();
+        if (_vncDriver != null)
+        {
+            _vncDriver.ReconnectNow();
+            return;
+        }
+        if (_quadrumClient != null)
+        {
+            _quadrumUserDisconnected = false;
+            _quadrumCts?.Cancel();
+            _quadrumCts?.Dispose();
+            _quadrumCts = new CancellationTokenSource();
+            ReconnectStrip.Visibility = Visibility.Collapsed;
+            _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+            return;
+        }
+        if (_rdpHost != null)
+        {
+            ReconnectStrip.Visibility = Visibility.Collapsed;
+            var (wPx, hPx, dpiPct) = GetViewportPixels();
+            _rdpHost.Connect(wPx, hPx, dpiPct);
+        }
     }
 
     private (int X, int Y) MapPointer(MouseEventArgs e)
@@ -300,6 +675,13 @@ public partial class ViewerWindow : Window
         return b;
     }
 
+    private static int MapQuadrumMouseButton(MouseButton btn) => btn switch
+    {
+        MouseButton.Right => 1,
+        MouseButton.Middle => 2,
+        _ => 0,
+    };
+
     private void Viewport_MouseMove(object sender, MouseEventArgs e)
     {
         if (_isFullScreen && ChromeHost.Visibility == Visibility.Visible && ReconnectStrip.Visibility != Visibility.Visible)
@@ -308,37 +690,72 @@ public partial class ViewerWindow : Window
                 ChromeHost.Visibility = Visibility.Collapsed;
         }
 
-        if (_vncDriver == null || _remoteWidth <= 0 || _remoteHeight <= 0) return;
-        var (rx, ry) = MapPointer(e);
-        _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
+        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_vncDriver != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
+        }
+        else if (_quadrumClient != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _quadrumClient.SendMouse("move", rx, ry);
+        }
     }
 
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         ViewportGrid.Focus();
-        if (_vncDriver == null || _remoteWidth <= 0 || _remoteHeight <= 0) return;
-        var (rx, ry) = MapPointer(e);
-        _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
-        e.Handled = true;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_vncDriver != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
+            e.Handled = true;
+        }
+        else if (_quadrumClient != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _quadrumClient.SendMouse("down", rx, ry, MapQuadrumMouseButton(e.ChangedButton));
+            e.Handled = true;
+        }
     }
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (_vncDriver == null || _remoteWidth <= 0 || _remoteHeight <= 0) return;
-        var (rx, ry) = MapPointer(e);
-        _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
-        e.Handled = true;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_vncDriver != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _vncDriver.SendPointer(rx, ry, CurrentMouseButtons());
+            e.Handled = true;
+        }
+        else if (_quadrumClient != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _quadrumClient.SendMouse("up", rx, ry, MapQuadrumMouseButton(e.ChangedButton));
+            e.Handled = true;
+        }
     }
 
     private void Viewport_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_vncDriver == null || _remoteWidth <= 0 || _remoteHeight <= 0) return;
-        var (rx, ry) = MapPointer(e);
-        MouseButtons wheel = e.Delta > 0 ? MouseButtons.WheelUp : MouseButtons.WheelDown;
-        MouseButtons held = CurrentMouseButtons();
-        _vncDriver.SendPointer(rx, ry, held | wheel);
-        _vncDriver.SendPointer(rx, ry, held);
-        e.Handled = true;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_vncDriver != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            MouseButtons wheel = e.Delta > 0 ? MouseButtons.WheelUp : MouseButtons.WheelDown;
+            MouseButtons held = CurrentMouseButtons();
+            _vncDriver.SendPointer(rx, ry, held | wheel);
+            _vncDriver.SendPointer(rx, ry, held);
+            e.Handled = true;
+        }
+        else if (_quadrumClient != null)
+        {
+            var (rx, ry) = MapPointer(e);
+            _quadrumClient.SendMouse("wheel", rx, ry, wheelDelta: e.Delta);
+            e.Handled = true;
+        }
     }
 
     private void Viewport_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -359,12 +776,23 @@ public partial class ViewerWindow : Window
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
 
-        if (_vncDriver == null) return;
-        var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
-        if (sym.HasValue)
+        if (_vncDriver != null)
         {
-            _vncDriver.SendKey(sym.Value, true);
-            e.Handled = true;
+            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
+            if (sym.HasValue)
+            {
+                _vncDriver.SendKey(sym.Value, true);
+                e.Handled = true;
+            }
+        }
+        else if (_quadrumClient != null)
+        {
+            int vk = KeyInterop.VirtualKeyFromKey(key);
+            if (vk is > 0 and <= 0xFF)
+            {
+                _quadrumClient.SendKey((ushort)vk, true);
+                e.Handled = true;
+            }
         }
     }
 
@@ -374,32 +802,58 @@ public partial class ViewerWindow : Window
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
 
-        if (_vncDriver == null) return;
-        var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
-        if (sym.HasValue)
+        if (_vncDriver != null)
         {
-            _vncDriver.SendKey(sym.Value, false);
-            e.Handled = true;
+            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
+            if (sym.HasValue)
+            {
+                _vncDriver.SendKey(sym.Value, false);
+                e.Handled = true;
+            }
+        }
+        else if (_quadrumClient != null)
+        {
+            int vk = KeyInterop.VirtualKeyFromKey(key);
+            if (vk is > 0 and <= 0xFF)
+            {
+                _quadrumClient.SendKey((ushort)vk, false);
+                e.Handled = true;
+            }
         }
     }
 
     private void Viewport_TextInput(object sender, TextCompositionEventArgs e)
     {
-        // Printable keys already handled via PreviewKeyDown for ASCII; send composed non-ASCII characters (IME/accented)
-        if (_vncDriver == null || string.IsNullOrEmpty(e.Text)) return;
-        foreach (char ch in e.Text)
+        if (string.IsNullOrEmpty(e.Text)) return;
+
+        if (_vncDriver != null)
         {
-            if (ch >= 0x80)
+            foreach (char ch in e.Text)
             {
-                var sym = VncKeyMapper.FromChar(ch);
-                _vncDriver.SendKey(sym, true);
-                _vncDriver.SendKey(sym, false);
+                if (ch >= 0x80)
+                {
+                    var sym = VncKeyMapper.FromChar(ch);
+                    _vncDriver.SendKey(sym, true);
+                    _vncDriver.SendKey(sym, false);
+                }
             }
+        }
+        else if (_quadrumClient != null)
+        {
+            string nonAscii = new(e.Text.Where(c => c >= 0x80).ToArray());
+            if (nonAscii.Length > 0)
+                _quadrumClient.SendText(nonAscii);
         }
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _resizeDebounce.Stop();
+        _quadrumUserDisconnected = true;
+        _quadrumCts?.Cancel();
+        _quadrumClient?.Dispose();
+        _quadrumCts?.Dispose();
+        _rdpHost?.Dispose();
         _loopbackDriver?.Dispose();
         _videoRenderer?.Dispose();
         _vncDriver?.Dispose();

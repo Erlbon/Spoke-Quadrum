@@ -18,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw "Publishing Quadrum failed." }
 Get-ChildItem $dir -Filter *.pdb -Recurse | Remove-Item -Force
 Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, README.md, part.json $dir -Force
 
-foreach ($need in 'Quadrum.exe', 'quadrum_media.dll', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
+foreach ($need in 'Quadrum.exe', 'quadrum_media.dll', 'Interop.MSTSCLib.dll', 'AxInterop.MSTSCLib.dll', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md') {
     if (-not (Test-Path (Join-Path $dir $need))) { throw "$need is missing from release staging folder." }
 }
 

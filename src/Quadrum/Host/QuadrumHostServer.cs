@@ -1,0 +1,390 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using Quadrum.Core;
+using Quadrum.Core.Protocol;
+
+namespace Quadrum.Host;
+
+/// <summary>
+/// Pure-C# LAN / Tailscale TLS 1.3 Quadrum host server (cards 2911A, 2912A, 2914A).
+/// Zero public relays, zero coordination servers, zero external STUN.
+/// Streams either Full Desktop (DXGI + GDI fallback) or a Single App Window (PrintWindow) encoded via
+/// <c>quadrum_media.dll</c> (H.264/HEVC) plus 48 kHz WASAPI loopback AAC-LC audio.
+/// </summary>
+public sealed class QuadrumHostServer : IDisposable
+{
+    private readonly X509Certificate2 _certificate;
+    private readonly string _fingerprint;
+    private readonly string _pin;
+    private readonly string _hostName;
+    private readonly TcpListener _listener;
+    private readonly HostInputInjector _input = new();
+    private readonly Func<int, int, int, byte[], bool>? _syntheticFrameGenerator;
+    private readonly CancellationTokenSource _cts = new();
+
+    private int _failedPinAttempts;
+    private DateTimeOffset _lockoutUntil = DateTimeOffset.MinValue;
+    private Task? _acceptTask;
+    private bool _disposed;
+
+    public int BoundPort { get; private set; }
+    public string CertFingerprint => _fingerprint;
+    public string Pin => _pin;
+    public Action? OnRequestSas { get => _input.OnRequestSas; set => _input.OnRequestSas = value; }
+    public Action<string>? OnStatus { get; set; }
+
+    public QuadrumHostServer(
+        IPAddress bindAddress,
+        int port,
+        string? pin = null,
+        string? configDir = null,
+        string? hostName = null,
+        Func<int, int, int, byte[], bool>? syntheticFrameGenerator = null)
+    {
+        _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
+        _certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir, _hostName);
+        _fingerprint = QuadrumTlsIdentity.Sha256Fingerprint(_certificate);
+        _pin = string.IsNullOrWhiteSpace(pin) ? QuadrumTlsIdentity.GeneratePin(6) : pin.Trim();
+        _syntheticFrameGenerator = syntheticFrameGenerator;
+        _listener = new TcpListener(bindAddress, port);
+    }
+
+    public void Start()
+    {
+        _listener.Start();
+        BoundPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        OnStatus?.Invoke($"Quadrum Host listening on port {BoundPort} (PIN {_pin})");
+        _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
+    }
+
+    private async Task AcceptLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try { client = await _listener.AcceptTcpClientAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { break; }
+            catch (ObjectDisposedException) { break; }
+            catch { continue; }
+
+            client.NoDelay = true;
+            _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+        }
+    }
+
+    private async Task HandleClientAsync(TcpClient tcp, CancellationToken hostCt)
+    {
+        using var tcpScope = tcp;
+        using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+        using var writeLock = new SemaphoreSlim(1, 1);
+        using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
+        var ct = sessionCts.Token;
+
+        try
+        {
+            await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = _certificate,
+                ClientCertificateRequired = false,
+                EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            }, ct).ConfigureAwait(false);
+
+            string nonce = QuadrumTlsIdentity.GenerateNonceHex();
+            await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
+            {
+                Type = "challenge",
+                HostName = _hostName,
+                Nonce = nonce,
+            }, ct).ConfigureAwait(false);
+
+            var authFrame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
+            if (authFrame == null || authFrame.Value.Kind != QuadrumFrameKind.Control) return;
+            var auth = QuadrumFraming.DecodeControl(authFrame.Value.Payload);
+            if (auth == null || auth.Type != "auth") return;
+
+            if (DateTimeOffset.UtcNow < _lockoutUntil)
+            {
+                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
+                {
+                    Type = "auth_ack",
+                    Accepted = false,
+                    Reason = "Too many failed PIN attempts. Try again shortly.",
+                }, ct).ConfigureAwait(false);
+                return;
+            }
+
+            bool ok = QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, _fingerprint, auth.PinProof ?? "");
+            if (!ok)
+            {
+                int fails = Interlocked.Increment(ref _failedPinAttempts);
+                if (fails >= 5)
+                {
+                    _lockoutUntil = DateTimeOffset.UtcNow.AddSeconds(30);
+                    Interlocked.Exchange(ref _failedPinAttempts, 0);
+                }
+                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
+                {
+                    Type = "auth_ack",
+                    Accepted = false,
+                    Reason = "Incorrect access PIN.",
+                }, ct).ConfigureAwait(false);
+                return;
+            }
+
+            Interlocked.Exchange(ref _failedPinAttempts, 0);
+            await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
+            {
+                Type = "auth_ack",
+                Accepted = true,
+                HostName = _hostName,
+            }, ct).ConfigureAwait(false);
+
+            OnStatus?.Invoke($"Client connected from {tcp.Client.RemoteEndPoint}");
+
+            CancellationTokenSource? streamCts = null;
+            Task? streamTask = null;
+            using var audio = new HostAudioStreamer();
+            audio.OnEncodedAudio = pkt =>
+            {
+                _ = QuadrumFraming.WriteAudioAsync(ssl, writeLock, pkt, ct).ContinueWith(_ => { }, TaskScheduler.Default);
+            };
+            volatile_ref_bool forceKeyframe = new();
+
+            void StopVideoStream()
+            {
+                if (streamCts == null) return;
+                streamCts.Cancel();
+                try { streamTask?.Wait(800); } catch { }
+                streamCts.Dispose();
+                streamCts = null;
+                streamTask = null;
+            }
+
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    var frame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
+                    if (frame == null) break;
+                    if (frame.Value.Kind != QuadrumFrameKind.Control) continue;
+                    var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
+                    if (msg == null) continue;
+
+                    switch (msg.Type)
+                    {
+                        case "list_windows":
+                            await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
+                            {
+                                Type = "window_list",
+                                Windows = HostWindowCatalog.ListShareableWindows(),
+                            }, ct).ConfigureAwait(false);
+                            break;
+
+                        case "start_stream":
+                            StopVideoStream();
+                            streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            var sct = streamCts.Token;
+                            uint targetWin = msg.WindowId;
+                            int fps = Math.Clamp(msg.Fps > 0 ? msg.Fps : 30, 10, 60);
+                            bool preferHevc = msg.PreferHevc;
+                            forceKeyframe.Value = true;
+                            streamTask = Task.Factory.StartNew(
+                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe, sct),
+                                sct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                            if (msg.AudioEnabled) audio.Start(msg.MuteHost);
+                            break;
+
+                        case "stop_stream":
+                            StopVideoStream();
+                            audio.Stop();
+                            break;
+
+                        case "audio_control":
+                            if (msg.AudioEnabled) audio.Start(msg.MuteHost);
+                            else audio.Stop();
+                            break;
+
+                        case "request_keyframe":
+                            forceKeyframe.Value = true;
+                            break;
+
+                        case "ping":
+                            await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "pong" }, ct).ConfigureAwait(false);
+                            break;
+
+                        case "mouse":
+                        case "key":
+                        case "text":
+                        case "resize":
+                        case "shortcut":
+                            _input.Enqueue(msg);
+                            break;
+                    }
+                }
+            }
+            finally
+            {
+                StopVideoStream();
+                audio.Stop();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private sealed class volatile_ref_bool { public volatile bool Value; }
+
+    private unsafe void RunVideoStreamLoop(
+        Stream stream,
+        SemaphoreSlim writeLock,
+        uint windowId,
+        int fps,
+        bool preferHevc,
+        volatile_ref_bool forceKeyframe,
+        CancellationToken ct)
+    {
+        QuadrumMediaNative.openuu_media_startup();
+
+        IntPtr hwnd = windowId != 0 ? new IntPtr(unchecked((int)windowId)) : IntPtr.Zero;
+        IntPtr dxgi = IntPtr.Zero;
+        int rawW = 1280;
+        int rawH = 720;
+
+        if (_syntheticFrameGenerator != null)
+        {
+            rawW = 320;
+            rawH = 240;
+        }
+        else if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var wb))
+        {
+            rawW = wb.Width;
+            rawH = wb.Height;
+        }
+        else
+        {
+            dxgi = QuadrumMediaNative.openuu_dxgi_capturer_create(out int sw, out int sh);
+            if (sw > 0 && sh > 0) { rawW = sw; rawH = sh; }
+        }
+
+        var (encW, encH) = DisplayMath.AlignEvenVideoSize(rawW, rawH, maxLongEdge: 1920);
+        byte pref = preferHevc ? EncodedVideoPacket.CodecHevc : EncodedVideoPacket.CodecH264;
+        IntPtr encoder = QuadrumMediaNative.openuu_encoder_create(
+            encW, encH, fps, 6_000_000, pref, out byte actualCodec, out _);
+
+        if (encoder == IntPtr.Zero)
+        {
+            if (dxgi != IntPtr.Zero) QuadrumMediaNative.openuu_dxgi_capturer_destroy(dxgi);
+            return;
+        }
+
+        byte[] bgra = new byte[encW * encH * 4];
+        byte[] annexB = new byte[2 * 1024 * 1024];
+        int stride = encW * 4;
+        ulong lastHash = 0;
+        int frameIndex = 0;
+        var swClock = Stopwatch.StartNew();
+        double frameIntervalMs = 1000.0 / fps;
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                long t0 = swClock.ElapsedMilliseconds;
+                bool hasFrame = false;
+
+                if (_syntheticFrameGenerator != null)
+                {
+                    hasFrame = _syntheticFrameGenerator(frameIndex++, encW, encH, bgra);
+                }
+                else
+                {
+                    int capRc;
+                    ulong hash = 0;
+                    fixed (byte* pBgra = bgra)
+                    {
+                        if (hwnd != IntPtr.Zero)
+                            capRc = QuadrumMediaNative.openuu_capture_hwnd_bgra(hwnd, encW, encH, pBgra, stride, out hash);
+                        else if (dxgi != IntPtr.Zero)
+                            capRc = QuadrumMediaNative.openuu_dxgi_capturer_grab_bgra(dxgi, encW, encH, pBgra, stride, out hash);
+                        else
+                            capRc = -1;
+                    }
+                    if (capRc == 1 && (hash != lastHash || forceKeyframe.Value || lastHash == 0))
+                    {
+                        lastHash = hash;
+                        hasFrame = true;
+                    }
+                }
+
+                if (hasFrame)
+                {
+                    if (forceKeyframe.Value)
+                    {
+                        forceKeyframe.Value = false;
+                        QuadrumMediaNative.openuu_encoder_force_keyframe(encoder);
+                    }
+
+                    ulong ptsUs = (ulong)(swClock.ElapsedTicks * 1_000_000.0 / Stopwatch.Frequency);
+                    int encodedLen;
+                    byte isKey;
+                    fixed (byte* pBgra = bgra)
+                    fixed (byte* pOut = annexB)
+                    {
+                        encodedLen = QuadrumMediaNative.openuu_encoder_encode_bgra(
+                            encoder, pBgra, stride, ptsUs, pOut, annexB.Length, out isKey);
+                    }
+
+                    if (encodedLen > 0)
+                    {
+                        byte[] payload = new byte[encodedLen];
+                        Buffer.BlockCopy(annexB, 0, payload, 0, encodedLen);
+                        try
+                        {
+                            QuadrumFraming.WriteVideoAsync(stream, writeLock, new EncodedVideoPacket
+                            {
+                                Codec = actualCodec == 0 ? EncodedVideoPacket.CodecH264 : actualCodec,
+                                Flags = isKey != 0 ? EncodedVideoPacket.FlagKeyframe : (byte)0,
+                                WindowId = windowId,
+                                TimestampUs = ptsUs,
+                                Width = (ushort)encW,
+                                Height = (ushort)encH,
+                                Data = payload,
+                            }, ct).GetAwaiter().GetResult();
+                        }
+                        catch
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                int sleepMs = (int)Math.Max(2, frameIntervalMs - (swClock.ElapsedMilliseconds - t0));
+                if (ct.WaitHandle.WaitOne(sleepMs)) break;
+            }
+        }
+        finally
+        {
+            QuadrumMediaNative.openuu_encoder_destroy(encoder);
+            if (dxgi != IntPtr.Zero) QuadrumMediaNative.openuu_dxgi_capturer_destroy(dxgi);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cts.Cancel();
+        try { _listener.Stop(); } catch { }
+        try { _acceptTask?.Wait(500); } catch { }
+        _input.Dispose();
+        _certificate.Dispose();
+        _cts.Dispose();
+    }
+}

@@ -1,0 +1,278 @@
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
+using Quadrum.Core;
+using Quadrum.Core.Protocol;
+using Quadrum.Media;
+
+namespace Quadrum.Peer;
+
+/// <summary>
+/// Pure-C# TLS 1.3 client for Quadrum LAN/Tailscale hosts (cards 2566A, 2912A, 2914A).
+/// Verifies server certificate fingerprint via <see cref="TrustedHostStore"/>, authenticates via HMAC-SHA256 PIN proof,
+/// feeds H.264/HEVC frames into <see cref="VideoDisplayRenderer"/>, plays AAC-LC audio via <see cref="AudioStreamPlayer"/>,
+/// and supports switching between Full Desktop and Single-App Seamless Windows.
+/// </summary>
+public sealed class QuadrumPeerClient : IDisposable
+{
+    private readonly TrustedHostStore _trustStore;
+    private readonly VideoDisplayRenderer _renderer;
+    private readonly AudioStreamPlayer _audio = new();
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    private TcpClient? _tcp;
+    private SslStream? _ssl;
+    private CancellationTokenSource? _cts;
+    private Task? _readTask;
+    private TaskCompletionSource<List<RemoteWindowSummary>>? _pendingWindowList;
+    private bool _disposed;
+
+    public string RemoteHostName { get; private set; } = "";
+    public uint ActiveWindowId { get; private set; }
+    public bool IsAudioMuted => _audio.IsMuted;
+
+    public event Action<string>? Disconnected;
+
+    public QuadrumPeerClient(TrustedHostStore trustStore, VideoDisplayRenderer renderer)
+    {
+        _trustStore = trustStore;
+        _renderer = renderer;
+    }
+
+    /// <summary>
+    /// Connects over TLS 1.3, validates the server's certificate via <paramref name="approveCertificate"/> (card 2566A),
+    /// and completes the HMAC-SHA256 PIN handshake.
+    /// </summary>
+    public async Task<(bool Ok, string? Error)> ConnectAsync(
+        string host,
+        int port,
+        Func<CertTrustCheck, bool> approveCertificate,
+        Func<string?> promptPin,
+        CancellationToken ct = default)
+    {
+        CloseConnection();
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        string hostKey = TrustedHostStore.MakeHostKey(host, port);
+        string? presentedFp = null;
+        string presentedSubject = "";
+        string presentedIssuer = "";
+        CertTrustCheck? trustCheck = null;
+
+        _tcp = new TcpClient { NoDelay = true };
+        await _tcp.ConnectAsync(host, port, _cts.Token).ConfigureAwait(false);
+
+        _ssl = new SslStream(_tcp.GetStream(), leaveInnerStreamOpen: false, (_, cert, _, _) =>
+        {
+            if (cert == null) return false;
+            presentedFp = QuadrumTlsIdentity.Sha256Fingerprint(cert);
+            presentedSubject = cert.Subject;
+            presentedIssuer = cert.Issuer;
+            trustCheck = _trustStore.Check(hostKey, presentedFp, presentedSubject, presentedIssuer);
+            return true; // Evaluated immediately after AuthenticateAsClientAsync with user decision
+        });
+
+        await _ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+        {
+            TargetHost = host,
+            EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
+            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+        }, _cts.Token).ConfigureAwait(false);
+
+        if (trustCheck == null || string.IsNullOrEmpty(presentedFp))
+        {
+            CloseConnection();
+            return (false, "Server presented no TLS certificate.");
+        }
+
+        if (trustCheck.Status != CertTrustStatus.Trusted)
+        {
+            if (!approveCertificate(trustCheck))
+            {
+                CloseConnection();
+                return (false, trustCheck.Status == CertTrustStatus.Changed
+                    ? "Connection stopped because the computer's certificate changed."
+                    : "Certificate was not trusted.");
+            }
+            _trustStore.Trust(hostKey, presentedFp, presentedSubject, presentedIssuer);
+        }
+
+        // Read challenge
+        var chFrame = await QuadrumFraming.ReadFrameAsync(_ssl, _cts.Token).ConfigureAwait(false);
+        if (chFrame == null || chFrame.Value.Kind != QuadrumFrameKind.Control)
+        {
+            CloseConnection();
+            return (false, "Host closed before handshake.");
+        }
+        var challenge = QuadrumFraming.DecodeControl(chFrame.Value.Payload);
+        if (challenge == null || challenge.Type != "challenge" || string.IsNullOrEmpty(challenge.Nonce))
+        {
+            CloseConnection();
+            return (false, "Invalid handshake challenge from host.");
+        }
+
+        string? pin = promptPin();
+        if (string.IsNullOrEmpty(pin))
+        {
+            CloseConnection();
+            return (false, "Access PIN cancelled.");
+        }
+
+        string proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
+        await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
+        {
+            Type = "auth",
+            PinProof = proof,
+        }, _cts.Token).ConfigureAwait(false);
+
+        var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, _cts.Token).ConfigureAwait(false);
+        if (ackFrame == null || ackFrame.Value.Kind != QuadrumFrameKind.Control)
+        {
+            CloseConnection();
+            return (false, "Host closed during authentication.");
+        }
+        var ack = QuadrumFraming.DecodeControl(ackFrame.Value.Payload);
+        if (ack == null || ack.Type != "auth_ack" || !ack.Accepted)
+        {
+            CloseConnection();
+            return (false, ack?.Reason ?? "Authentication rejected.");
+        }
+
+        RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
+        _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
+        return (true, null);
+    }
+
+    public async Task<List<RemoteWindowSummary>> ListWindowsAsync(CancellationToken ct = default)
+    {
+        if (_ssl == null) return [];
+        var tcs = new TaskCompletionSource<List<RemoteWindowSummary>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingWindowList = tcs;
+        await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage { Type = "list_windows" }, ct).ConfigureAwait(false);
+        using (ct.Register(() => tcs.TrySetCanceled()))
+        {
+            var finished = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(5), ct)).ConfigureAwait(false);
+            return finished == tcs.Task ? await tcs.Task.ConfigureAwait(false) : [];
+        }
+    }
+
+    public Task StartStreamAsync(uint windowId, int fps = 30, bool audioEnabled = true, CancellationToken ct = default)
+    {
+        if (_ssl == null) return Task.CompletedTask;
+        ActiveWindowId = windowId;
+        return QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
+        {
+            Type = "start_stream",
+            WindowId = windowId,
+            Fps = fps,
+            PreferHevc = VideoDisplayRenderer.ProbeHevcDecoderSupported(),
+            AudioEnabled = audioEnabled && !_audio.IsMuted,
+            MuteHost = false,
+        }, ct);
+    }
+
+    public void SetAudioMuted(bool muted)
+    {
+        _audio.SetMuted(muted);
+        SendControlFireAndForget(new ControlMessage { Type = "audio_control", AudioEnabled = !muted, MuteHost = false });
+    }
+
+    public void SendMouse(string action, int x, int y, int button = 0, int wheelDelta = 0) =>
+        SendControlFireAndForget(new ControlMessage
+        {
+            Type = "mouse",
+            WindowId = ActiveWindowId,
+            MouseAction = action,
+            X = x,
+            Y = y,
+            Button = button,
+            WheelDelta = wheelDelta,
+        });
+
+    public void SendKey(ushort vk, bool isDown) =>
+        SendControlFireAndForget(new ControlMessage
+        {
+            Type = "key",
+            WindowId = ActiveWindowId,
+            VirtualKey = vk,
+            IsDown = isDown,
+        });
+
+    public void SendText(string text) =>
+        SendControlFireAndForget(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });
+
+    public void SendResize(int width, int height) =>
+        SendControlFireAndForget(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
+
+    public void SendShortcut(RemoteShortcut shortcut) =>
+        SendControlFireAndForget(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
+
+    public void RequestKeyframe() =>
+        SendControlFireAndForget(new ControlMessage { Type = "request_keyframe", WindowId = ActiveWindowId });
+
+    private void SendControlFireAndForget(ControlMessage msg)
+    {
+        var ssl = _ssl;
+        var cts = _cts;
+        if (ssl == null || cts == null || cts.IsCancellationRequested) return;
+        _ = QuadrumFraming.WriteControlAsync(ssl, _writeLock, msg, cts.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    private async Task ReadLoopAsync(SslStream ssl, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var frame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
+                if (frame == null) break;
+
+                switch (frame.Value.Kind)
+                {
+                    case QuadrumFrameKind.Video:
+                        _renderer.Enqueue(QuadrumFraming.DecodeVideo(frame.Value.Payload));
+                        break;
+                    case QuadrumFrameKind.Audio:
+                        _audio.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
+                        break;
+                    case QuadrumFrameKind.Control:
+                        var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
+                        if (msg?.Type == "window_list")
+                            _pendingWindowList?.TrySetResult(msg.Windows ?? []);
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Disconnected?.Invoke(ex.Message);
+            return;
+        }
+
+        if (!ct.IsCancellationRequested)
+            Disconnected?.Invoke("Connection closed by host.");
+    }
+
+    private void CloseConnection()
+    {
+        try { _cts?.Cancel(); } catch { }
+        try { _ssl?.Dispose(); } catch { }
+        try { _tcp?.Dispose(); } catch { }
+        _ssl = null;
+        _tcp = null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        CloseConnection();
+        _audio.Dispose();
+        _writeLock.Dispose();
+        _cts?.Dispose();
+    }
+}

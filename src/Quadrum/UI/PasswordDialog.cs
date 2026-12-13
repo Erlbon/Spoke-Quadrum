@@ -12,7 +12,7 @@ public sealed class PasswordDialog : Window
 
     public string? EnteredPassword { get; private set; }
 
-    public PasswordDialog(string machineName)
+    public PasswordDialog(string machineName, string? promptText = null)
     {
         Title = $"Sign in to {machineName}";
         SizeToContent = SizeToContent.WidthAndHeight;
@@ -36,8 +36,11 @@ public sealed class PasswordDialog : Window
         buttons.Children.Add(ok);
         buttons.Children.Add(cancel);
 
-        var label = new TextBlock { Text = $"Password for {machineName} (never saved):", TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
-        AutomationProperties.SetName(_box, $"Password for {machineName}");
+        string resolvedPrompt = string.IsNullOrWhiteSpace(promptText)
+            ? $"Password for {machineName} (never saved):"
+            : promptText;
+        var label = new TextBlock { Text = resolvedPrompt, TextWrapping = TextWrapping.Wrap, MaxWidth = 320 };
+        AutomationProperties.SetName(_box, resolvedPrompt);
 
         var root = new StackPanel { Margin = new Thickness(16) };
         root.Children.Add(label);

@@ -1,5 +1,6 @@
 using System.Windows;
 using Quadrum.Core;
+using Quadrum.Service;
 
 namespace Quadrum;
 
@@ -12,11 +13,27 @@ public static class Program
         if (options == null)
         {
             MessageBox.Show(
-                error ?? "Quadrum needs a session to open (for example: Quadrum.exe --protocol vnc --host 127.0.0.1 --port 5900).",
+                error ?? "Quadrum needs a session to open (for example: Quadrum.exe --protocol rdp --host 192.168.1.20).",
                 "Spoke-Quadrum",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             return QuadrumExitCodes.InvalidArguments;
+        }
+
+        switch (options.RunMode)
+        {
+            case QuadrumRunMode.Service:
+                return QuadrumWindowsService.RunServiceDispatcher();
+            case QuadrumRunMode.ServiceHost:
+                return QuadrumServiceHostWorker.Run(options);
+            case QuadrumRunMode.InstallService:
+                return QuadrumServiceManager.RunCliInstall();
+            case QuadrumRunMode.UninstallService:
+                return QuadrumServiceManager.RunCliUninstall();
+            case QuadrumRunMode.StartService:
+                return QuadrumServiceManager.RunCliStart();
+            case QuadrumRunMode.StopService:
+                return QuadrumServiceManager.RunCliStop();
         }
 
         var app = new App(options);

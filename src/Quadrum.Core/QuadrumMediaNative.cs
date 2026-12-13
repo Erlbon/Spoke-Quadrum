@@ -97,4 +97,60 @@ public static unsafe class QuadrumMediaNative
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int openuu_sync_thread_to_input_desktop(byte* outNameUtf8, int nameCap);
+
+    // Remote Audio (AAC-LC + WASAPI Loopback + Host Auto-Mute + WaveOut)
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr openuu_aac_encoder_create(int sampleRate, int channels, int bitrateBps);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_aac_encoder_destroy(IntPtr enc);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int openuu_aac_encoder_encode_pcm16(
+        IntPtr enc,
+        short* pcmSamples,
+        int frameCount,
+        ulong timestampUs,
+        byte* outAac,
+        int outCapacity);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr openuu_aac_decoder_create(int sampleRate, int channels);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_aac_decoder_destroy(IntPtr dec);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int openuu_aac_decoder_decode_pcm16(
+        IntPtr dec,
+        byte* aacData,
+        int aacLen,
+        ulong timestampUs,
+        short* outPcm16,
+        int maxSamples);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr openuu_wasapi_loopback_create(byte muteHostSpeakers);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_wasapi_loopback_set_mute_host(IntPtr cap, byte muteHostSpeakers);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int openuu_wasapi_loopback_read_pcm16(IntPtr cap, short* outPcm16, int maxFrames);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_wasapi_loopback_destroy(IntPtr cap);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr openuu_waveout_create(int sampleRate, int channels);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int openuu_waveout_submit_pcm16(IntPtr player, short* pcmSamples, int sampleCount);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_waveout_reset(IntPtr player);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void openuu_waveout_destroy(IntPtr player);
 }

@@ -133,4 +133,75 @@ public sealed class CoreLogicTests
         Assert.True(QuadrumExitCodes.ShouldAlertReconnect(QuadrumExitCodes.ConnectionLost));
         Assert.True(QuadrumExitCodes.ShouldAlertReconnect(QuadrumExitCodes.ConnectFailed));
     }
+
+    [Fact]
+    public void SessionLaunchParser_ParsesRdpAndQuadrumDefaultsAndRunModes()
+    {
+        var (rdp, rdpErr) = SessionLaunchParser.Parse(["--protocol", "rdp", "--host", "192.168.1.40", "--user", "alex"]);
+        Assert.Null(rdpErr);
+        Assert.NotNull(rdp);
+        Assert.Equal(SessionProtocol.Rdp, rdp.ParsedProtocol);
+        Assert.Equal(3389, rdp.Port);
+        Assert.Equal("alex", rdp.Username);
+
+        // 2562A defaults: clipboard and audio playback ON, sensitive devices OFF
+        Assert.True(rdp.Devices.Clipboard);
+        Assert.True(rdp.Devices.AudioPlayback);
+        Assert.False(rdp.Devices.Microphone);
+        Assert.False(rdp.Devices.Camera);
+        Assert.False(rdp.Devices.Printers);
+        Assert.False(rdp.Devices.SmartCards);
+        Assert.False(rdp.Devices.Usb);
+        Assert.Empty(rdp.Devices.Drives);
+
+        var (q, qErr) = SessionLaunchParser.Parse(["--protocol", "quadrum", "--host", "100.64.0.9", "--window-id", "42"]);
+        Assert.Null(qErr);
+        Assert.NotNull(q);
+        Assert.Equal(SessionProtocol.Quadrum, q.ParsedProtocol);
+        Assert.Equal(39481, q.Port);
+        Assert.Equal(42u, q.RemoteWindowId);
+
+        var (hostMode, hostErr) = SessionLaunchParser.Parse(["--host-mode", "--pin", "654321"]);
+        Assert.Null(hostErr);
+        Assert.NotNull(hostMode);
+        Assert.Equal(QuadrumRunMode.Host, hostMode.RunMode);
+        Assert.Equal("654321", hostMode.HostPin);
+        Assert.Equal(39481, hostMode.Port);
+
+        var (svc, svcErr) = SessionLaunchParser.Parse(["--service"]);
+        Assert.Null(svcErr);
+        Assert.Equal(QuadrumRunMode.Service, svc!.RunMode);
+    }
+
+    [Fact]
+    public void SessionLaunchParser_RoundTripsDeviceRedirectionInSessionFile()
+    {
+        var saved = new SessionLaunchOptions
+        {
+            Protocol = "rdp",
+            Host = "office.local",
+            Port = 3390,
+            Username = "alex",
+            Devices = new DeviceRedirectionOptions
+            {
+                Clipboard = false,
+                AudioPlayback = true,
+                Microphone = true,
+                Printers = true,
+                Drives = ["C:", "D:"],
+            },
+        };
+        string json = SessionLaunchParser.Serialize(saved);
+        var (loaded, err) = SessionLaunchParser.Parse(["--session-file", "test.json"], _ => json);
+
+        Assert.Null(err);
+        Assert.NotNull(loaded);
+        Assert.Equal(SessionProtocol.Rdp, loaded.ParsedProtocol);
+        Assert.Equal(3390, loaded.Port);
+        Assert.Equal("alex", loaded.Username);
+        Assert.False(loaded.Devices.Clipboard);
+        Assert.True(loaded.Devices.Microphone);
+        Assert.True(loaded.Devices.Printers);
+        Assert.Equal(["C:", "D:"], loaded.Devices.Drives);
+    }
 }

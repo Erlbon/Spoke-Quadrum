@@ -26,9 +26,14 @@ public partial class App : Application
             Source = new Uri(themeUri, UriKind.Relative),
         });
 
-        var win = new ViewerWindow(_options);
+        Window win = _options.RunMode == QuadrumRunMode.Host
+            ? new HostStatusWindow(_options)
+            : new ViewerWindow(_options);
         MainWindow = win;
-        win.Closed += (_, _) => ExitCode = win.ExitCode;
+        win.Closed += (_, _) =>
+        {
+            if (win is ViewerWindow vw) ExitCode = vw.ExitCode;
+        };
         win.Show();
     }
 }

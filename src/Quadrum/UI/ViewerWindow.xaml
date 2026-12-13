@@ -118,6 +118,20 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
+                        <Button x:Name="AppsButton"
+                                Content="Apps ▾"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RodaRaisedButton}"
+                                AutomationProperties.Name="Switch remote app or desktop"
+                                Margin="0,0,4,0"
+                                Click="AppsButton_Click" />
+                        <Button x:Name="AudioButton"
+                                Content="Audio: On"
+                                Visibility="Collapsed"
+                                Style="{StaticResource RodaRaisedButton}"
+                                AutomationProperties.Name="Toggle remote audio"
+                                Margin="0,0,4,0"
+                                Click="AudioButton_Click" />
                         <Button x:Name="SendKeysButton"
                                 Content="Send keys"
                                 Style="{StaticResource RodaRaisedButton}"
@@ -205,6 +219,13 @@
                        VerticalAlignment="Center"
                        RenderOptions.BitmapScalingMode="HighQuality"
                        IsHitTestVisible="False" />
+
+                <ContentControl x:Name="RdpSurfaceHost"
+                                Visibility="Collapsed"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch" />
 
                 <TextBlock x:Name="PlaceholderText"
                            Text="Connecting…"

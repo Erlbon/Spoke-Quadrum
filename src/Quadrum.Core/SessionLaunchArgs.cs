@@ -6,6 +6,8 @@ namespace Quadrum.Core;
 public enum SessionProtocol
 {
     Vnc,
+    Rdp,
+    Quadrum,
     Loopback,
 }
 
@@ -21,17 +23,31 @@ public enum ViewerScaleMode
     Actual,
 }
 
+public enum QuadrumRunMode
+{
+    Viewer,
+    Host,
+    Service,
+    ServiceHost,
+    InstallService,
+    UninstallService,
+    StartService,
+    StopService,
+}
+
 /// <summary>
 /// Session launch specification passed from Roda (or standalone CLI) to Quadrum.exe (card 2560A).
 /// Passwords are never written to session files or command lines (1810C).
 /// </summary>
 public sealed class SessionLaunchOptions
 {
+    public QuadrumRunMode RunMode { get; set; } = QuadrumRunMode.Viewer;
     public string Protocol { get; set; } = "vnc";
     public string MachineId { get; set; } = "";
     public string Title { get; set; } = "Remote session";
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 5900;
+    public string? Username { get; set; }
     public string Theme { get; set; } = "metal-light";
     public bool FullScreen { get; set; }
     public string Scale { get; set; } = "fit";
@@ -45,6 +61,18 @@ public sealed class SessionLaunchOptions
     /// <summary>Per-app Windows AppUserModelID for independent window-bar buttons (2914A).</summary>
     public string? AppUserModelId { get; set; }
 
+    /// <summary>Target remote window handle for Quadrum single-app streaming; 0 = full desktop.</summary>
+    public uint RemoteWindowId { get; set; }
+
+    /// <summary>Per-computer device redirection choices (card 2562A).</summary>
+    public DeviceRedirectionOptions Devices { get; set; } = new();
+
+    /// <summary>Optional config directory override (for Host/TrustedHostStore, card 2771B).</summary>
+    public string? ConfigDir { get; set; }
+
+    /// <summary>Optional host access PIN for non-interactive/test host startup.</summary>
+    public string? HostPin { get; set; }
+
     /// <summary>Optional parent Roda PID so Quadrum can detect orphan/host metadata.</summary>
     public int ParentPid { get; set; }
 
@@ -52,10 +80,13 @@ public sealed class SessionLaunchOptions
     public long LoopbackHwnd { get; set; }
 
     [JsonIgnore]
-    public SessionProtocol ParsedProtocol =>
-        string.Equals(Protocol, "loopback", StringComparison.OrdinalIgnoreCase)
-            ? SessionProtocol.Loopback
-            : SessionProtocol.Vnc;
+    public SessionProtocol ParsedProtocol => Protocol?.Trim().ToLowerInvariant() switch
+    {
+        "rdp" => SessionProtocol.Rdp,
+        "quadrum" => SessionProtocol.Quadrum,
+        "loopback" => SessionProtocol.Loopback,
+        _ => SessionProtocol.Vnc,
+    };
 
     [JsonIgnore]
     public ViewerTheme ParsedTheme =>
@@ -80,6 +111,13 @@ public sealed class SessionLaunchOptions
             : !string.IsNullOrWhiteSpace(MachineId)
                 ? $"Roda.Quadrum.{SanitizeId(MachineId)}"
                 : $"Roda.Quadrum.{SanitizeId(Host)}_{Port}";
+
+    public static int DefaultPortFor(SessionProtocol protocol) => protocol switch
+    {
+        SessionProtocol.Rdp => 3389,
+        SessionProtocol.Quadrum => 39481,
+        _ => 5900,
+    };
 
     private static string SanitizeId(string raw)
     {
@@ -112,6 +150,7 @@ public static class SessionLaunchParser
         var opts = new SessionLaunchOptions();
         bool sawProtocol = false;
         bool sawHost = false;
+        bool sawPort = false;
         string? sessionFile = null;
         bool deleteFile = false;
 
@@ -122,6 +161,27 @@ public static class SessionLaunchParser
 
             switch (a.ToLowerInvariant())
             {
+                case "--host-mode":
+                    opts.RunMode = QuadrumRunMode.Host;
+                    break;
+                case "--service":
+                    opts.RunMode = QuadrumRunMode.Service;
+                    break;
+                case "--service-host":
+                    opts.RunMode = QuadrumRunMode.ServiceHost;
+                    break;
+                case "--install-service":
+                    opts.RunMode = QuadrumRunMode.InstallService;
+                    break;
+                case "--uninstall-service":
+                    opts.RunMode = QuadrumRunMode.UninstallService;
+                    break;
+                case "--start-service":
+                    opts.RunMode = QuadrumRunMode.StartService;
+                    break;
+                case "--stop-service":
+                    opts.RunMode = QuadrumRunMode.StopService;
+                    break;
                 case "--session-file":
                     sessionFile = Next();
                     if (string.IsNullOrWhiteSpace(sessionFile))
@@ -142,6 +202,11 @@ public static class SessionLaunchParser
                     if (!int.TryParse(Next(), out int port) || port < 1 || port > 65535)
                         return (null, "Invalid --port value (must be 1..65535).");
                     opts.Port = port;
+                    sawPort = true;
+                    break;
+                case "--user":
+                case "--username":
+                    opts.Username = Next();
                     break;
                 case "--title":
                     opts.Title = Next() ?? "";
@@ -167,6 +232,17 @@ public static class SessionLaunchParser
                 case "--aumid":
                     opts.AppUserModelId = Next();
                     break;
+                case "--window-id":
+                    if (!uint.TryParse(Next(), out uint wid))
+                        return (null, "Invalid --window-id value.");
+                    opts.RemoteWindowId = wid;
+                    break;
+                case "--config-dir":
+                    opts.ConfigDir = Next();
+                    break;
+                case "--pin":
+                    opts.HostPin = Next();
+                    break;
                 case "--parent-pid":
                     if (int.TryParse(Next(), out int ppid) && ppid > 0)
                         opts.ParentPid = ppid;
@@ -180,16 +256,26 @@ public static class SessionLaunchParser
             }
         }
 
+        if (opts.RunMode != QuadrumRunMode.Viewer)
+        {
+            if (!sawPort) opts.Port = SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
+            return (opts, null);
+        }
+
         if (!string.IsNullOrWhiteSpace(sessionFile))
         {
             try
             {
                 string json = readFile(sessionFile);
                 var fromFile = Deserialize(json);
-                // Preserve any explicit CLI overrides on top of the session file
                 if (!sawProtocol) opts.Protocol = fromFile.Protocol;
                 if (!sawHost) opts.Host = fromFile.Host;
-                if (opts.Port == 5900 && fromFile.Port is >= 1 and <= 65535) opts.Port = fromFile.Port;
+                if (!sawPort && fromFile.Port is >= 1 and <= 65535)
+                {
+                    opts.Port = fromFile.Port;
+                    sawPort = true;
+                }
+                opts.Username ??= fromFile.Username;
                 if (opts.Title == "Remote session" && !string.IsNullOrWhiteSpace(fromFile.Title)) opts.Title = fromFile.Title;
                 if (string.IsNullOrWhiteSpace(opts.MachineId)) opts.MachineId = fromFile.MachineId;
                 if (opts.Theme == "metal-light" && !string.IsNullOrWhiteSpace(fromFile.Theme)) opts.Theme = fromFile.Theme;
@@ -198,6 +284,9 @@ public static class SessionLaunchParser
                 if (!opts.SingleApp) opts.SingleApp = fromFile.SingleApp;
                 opts.MachineBadge ??= fromFile.MachineBadge;
                 opts.AppUserModelId ??= fromFile.AppUserModelId;
+                if (opts.RemoteWindowId == 0) opts.RemoteWindowId = fromFile.RemoteWindowId;
+                if (fromFile.Devices != null) opts.Devices = fromFile.Devices;
+                opts.ConfigDir ??= fromFile.ConfigDir;
                 if (opts.ParentPid == 0) opts.ParentPid = fromFile.ParentPid;
                 if (opts.LoopbackHwnd == 0) opts.LoopbackHwnd = fromFile.LoopbackHwnd;
             }
@@ -214,12 +303,15 @@ public static class SessionLaunchParser
             }
         }
 
-        if (opts.ParsedProtocol == SessionProtocol.Vnc)
+        if (!sawPort)
+            opts.Port = SessionLaunchOptions.DefaultPortFor(opts.ParsedProtocol);
+
+        if (opts.ParsedProtocol is SessionProtocol.Vnc or SessionProtocol.Rdp or SessionProtocol.Quadrum)
         {
             if (string.IsNullOrWhiteSpace(opts.Host))
-                return (null, "A VNC session requires a host address.");
+                return (null, $"A {opts.ParsedProtocol} session requires a host address.");
             if (opts.Port < 1 || opts.Port > 65535)
-                return (null, "A VNC session requires a valid port (1..65535).");
+                return (null, $"A {opts.ParsedProtocol} session requires a valid port (1..65535).");
         }
 
         return (opts, null);

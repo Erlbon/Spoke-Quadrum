@@ -11,6 +11,12 @@ Each remote session runs in its own `Quadrum.exe` process (Roda card 2560A), sty
 - **Roda viewer chrome** (2913A): 28 px top strip in windowed mode that auto-tucks in full screen (`Ctrl+Alt+Home` or top borderline, 2564A), single-app seamless badge + `AppUserModelID` mode (2914A), and 2-minute quiet reconnect overlay over the dimmed last frame (2915A, 2565A).
 - **Zero phone-home** (2912A): no hardcoded public relays, coordination servers, or external STUN endpoints.
 
+## Slice 2 (cards 2561A, 2562A, 2566A, 2575D, 2910A, 2911A, 2912A)
+
+- **Native RDP viewer** (`--protocol rdp`, `Devolutions.MsRdpEx`, MIT): embeds Windows' RDP ActiveX control directly inside the Roda chrome bar without hooking `mstsc.exe` (2561A), enforces NLA (2566A), applies per-computer device redirection choices (2562A), dynamically resizes the remote desktop on window/DPI changes (2563A), and forwards Windows keys only in full screen (2564A).
+- **LAN / Tailscale Quadrum host & viewer** (`--protocol quadrum` / `--host-mode`): direct TLS 1.3 transport with channel-bound HMAC-SHA256 PIN auth, persisted SHA-256 certificate trust store with a red changed-certificate warning dialog (2566A), DXGI full-desktop & `PrintWindow` single-app seamless streaming (`Apps ▾`), and 48 kHz WASAPI loopback AAC-LC audio (`Audio: On / Muted`).
+- **Session-0 Windows Service** (`--install-service`, `--start-service`, `--stop-service`, `--uninstall-service`, `--service`, `--service-host`): MIT port of OpenUU's `NT AUTHORITY\SYSTEM` supervisor for unattended lock-screen (`Winlogon`), UAC secure desktop, and `SendSAS` (`Ctrl+Alt+Del`) support on Windows Home hosts (2575D, 2911A).
+
 ## Build
 
 ```powershell

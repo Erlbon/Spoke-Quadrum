@@ -1,0 +1,243 @@
+// Adapted from onekb/OpenUU (MIT License, Copyright (c) 2026 onekb; see THIRD-PARTY-NOTICES.md).
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using Quadrum.Core;
+using Quadrum.Core.Protocol;
+
+namespace Quadrum.Host;
+
+/// <summary>
+/// Dedicated input worker thread that syncs to the active Windows input desktop (<c>Default</c> / <c>Winlogon</c>
+/// for Lock Screen &amp; UAC when running as SYSTEM) and injects mouse, scroll, keyboard, Unicode text, resize,
+/// and Software SAS (<c>Ctrl+Alt+Del</c>) events.
+/// </summary>
+public sealed class HostInputInjector : IDisposable
+{
+    private const uint INPUT_MOUSE = 0;
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint MOUSEEVENTF_MOVE = 0x0001;
+    private const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    private const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    private const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+    private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+    private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const int SM_CXSCREEN = 0;
+    private const int SM_CYSCREEN = 1;
+    private const int SW_RESTORE = 9;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [DllImport("user32.dll")] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    private readonly BlockingCollection<ControlMessage> _queue = new(1024);
+    private readonly Thread _worker;
+    private volatile bool _disposed;
+    private long _lastDesktopSyncMs;
+
+    public Action? OnRequestSas { get; set; }
+
+    public HostInputInjector()
+    {
+        _worker = new Thread(WorkerLoop) { IsBackground = true, Name = "Quadrum-InputInjector" };
+        _worker.Start();
+    }
+
+    public void Enqueue(ControlMessage msg)
+    {
+        if (_disposed) return;
+        _queue.TryAdd(msg);
+    }
+
+    private void WorkerLoop()
+    {
+        foreach (var msg in _queue.GetConsumingEnumerable())
+        {
+            if (_disposed) break;
+            try { Handle(msg); }
+            catch { }
+        }
+    }
+
+    private unsafe void SyncInputDesktop(bool force)
+    {
+        long now = Environment.TickCount64;
+        if (!force && now - _lastDesktopSyncMs < 80) return;
+        _lastDesktopSyncMs = now;
+        byte* nameBuf = stackalloc byte[64];
+        _ = QuadrumMediaNative.openuu_sync_thread_to_input_desktop(nameBuf, 64);
+    }
+
+    private void Handle(ControlMessage msg)
+    {
+        bool highPriority = !string.Equals(msg.MouseAction, "move", StringComparison.OrdinalIgnoreCase);
+        SyncInputDesktop(highPriority);
+
+        IntPtr hwnd = msg.WindowId != 0 ? new IntPtr(unchecked((int)msg.WindowId)) : IntPtr.Zero;
+        if (hwnd != IntPtr.Zero && !IsWindow(hwnd)) return;
+
+        switch (msg.Type)
+        {
+            case "mouse":
+                HandleMouse(hwnd, msg);
+                break;
+            case "key":
+                if (hwnd != IntPtr.Zero && msg.IsDown) FocusWindow(hwnd);
+                SendVk(msg.VirtualKey, msg.IsDown);
+                break;
+            case "text":
+                if (hwnd != IntPtr.Zero) FocusWindow(hwnd);
+                if (!string.IsNullOrEmpty(msg.Text)) SendUnicodeText(msg.Text);
+                break;
+            case "resize":
+                if (hwnd != IntPtr.Zero && msg.Width >= 120 && msg.Height >= 80)
+                    SetWindowPos(hwnd, IntPtr.Zero, 0, 0, msg.Width, msg.Height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                break;
+            case "shortcut":
+                HandleShortcut(hwnd, msg.Shortcut);
+                break;
+        }
+    }
+
+    private void HandleMouse(IntPtr hwnd, ControlMessage msg)
+    {
+        int screenX = msg.X;
+        int screenY = msg.Y;
+        if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var b))
+        {
+            if (string.Equals(msg.MouseAction, "down", StringComparison.OrdinalIgnoreCase))
+                FocusWindow(hwnd);
+            screenX = b.Left + msg.X;
+            screenY = b.Top + msg.Y;
+        }
+
+        int sw = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
+        int sh = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+        int absX = (int)Math.Round(Math.Clamp(screenX, 0, sw - 1) * 65535.0 / Math.Max(1, sw - 1));
+        int absY = (int)Math.Round(Math.Clamp(screenY, 0, sh - 1) * 65535.0 / Math.Max(1, sh - 1));
+
+        uint flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
+        uint data = 0;
+
+        switch (msg.MouseAction)
+        {
+            case "down":
+                flags |= msg.Button == 1 ? MOUSEEVENTF_RIGHTDOWN : msg.Button == 2 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN;
+                break;
+            case "up":
+                flags |= msg.Button == 1 ? MOUSEEVENTF_RIGHTUP : msg.Button == 2 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP;
+                break;
+            case "wheel":
+                flags |= MOUSEEVENTF_WHEEL;
+                data = unchecked((uint)msg.WheelDelta);
+                break;
+        }
+
+        var inp = new INPUT
+        {
+            type = INPUT_MOUSE,
+            u = new InputUnion { mi = new MOUSEINPUT { dx = absX, dy = absY, mouseData = data, dwFlags = flags } },
+        };
+        SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+    }
+
+    private void HandleShortcut(IntPtr hwnd, string? shortcut)
+    {
+        if (string.IsNullOrWhiteSpace(shortcut)) return;
+        if (string.Equals(shortcut, nameof(RemoteShortcut.CtrlAltDel), StringComparison.OrdinalIgnoreCase))
+        {
+            OnRequestSas?.Invoke();
+            return;
+        }
+
+        if (hwnd != IntPtr.Zero) FocusWindow(hwnd);
+        ushort[] chord = shortcut switch
+        {
+            nameof(RemoteShortcut.CtrlShiftEsc) => [0x11, 0x10, 0x1B],
+            nameof(RemoteShortcut.AltTab) => [0x12, 0x09],
+            nameof(RemoteShortcut.AltF4) => [0x12, 0x73],
+            nameof(RemoteShortcut.WinD) => [0x5B, 0x44],
+            nameof(RemoteShortcut.WinR) => [0x5B, 0x52],
+            _ => [],
+        };
+        foreach (ushort vk in chord) SendVk(vk, true);
+        for (int i = chord.Length - 1; i >= 0; i--) SendVk(chord[i], false);
+    }
+
+    private static void FocusWindow(IntPtr hwnd)
+    {
+        if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+
+    private static void SendVk(ushort vk, bool down)
+    {
+        if (vk == 0) return;
+        var inp = new INPUT
+        {
+            type = INPUT_KEYBOARD,
+            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : KEYEVENTF_KEYUP } },
+        };
+        SendInput(1, [inp], Marshal.SizeOf<INPUT>());
+    }
+
+    private static void SendUnicodeText(string text)
+    {
+        var inputs = new INPUT[text.Length * 2];
+        int n = 0;
+        foreach (char ch in text)
+        {
+            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE } } };
+            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } } };
+        }
+        if (n > 0) SendInput((uint)n, inputs, Marshal.SizeOf<INPUT>());
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _queue.CompleteAdding();
+    }
+}

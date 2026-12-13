@@ -1,0 +1,137 @@
+using System.IO;
+using System.Net;
+using Quadrum.Core.Protocol;
+using Quadrum.Host;
+using Quadrum.Media;
+using Quadrum.Peer;
+using Xunit;
+
+namespace Quadrum.Tests;
+
+/// <summary>
+/// Full TLS 1.3 end-to-end integration test of QuadrumHostServer <-> QuadrumPeerClient:
+/// verifies PIN auth rejection, 2566A changed-certificate rejection, ListWindowsAsync, and live
+/// Media Foundation H.264 video streaming decoded through VideoDisplayRenderer.
+/// </summary>
+public sealed class LiveQuadrumLoopbackTests
+{
+    private static bool PaintSyntheticFrame(int frameIndex, int w, int h, byte[] bgra)
+    {
+        int stride = w * 4;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = y * stride + x * 4;
+                bgra[idx + 0] = (byte)((x + frameIndex * 19) & 0xFF);
+                bgra[idx + 1] = (byte)((y + frameIndex * 11) & 0xFF);
+                bgra[idx + 2] = (byte)(80 + ((x + y) & 0x7F));
+                bgra[idx + 3] = 255;
+            }
+        }
+        return true;
+    }
+
+    [Fact]
+    public async Task QuadrumHostAndClient_EnforcesTrustAndPinAndStreamsLiveH264OverTls13()
+    {
+        string hostDir = Path.Combine(Path.GetTempPath(), "quadrum-host-" + Guid.NewGuid().ToString("N"));
+        string clientDir = Path.Combine(Path.GetTempPath(), "quadrum-client-" + Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            using var server = new QuadrumHostServer(
+                IPAddress.Loopback,
+                port: 0,
+                pin: "842196",
+                configDir: hostDir,
+                hostName: "Lab-Box",
+                syntheticFrameGenerator: PaintSyntheticFrame);
+            server.Start();
+            Assert.True(server.BoundPort > 0);
+
+            var trustStore = new TrustedHostStore(clientDir);
+
+            // 1. Pre-seed a mismatched fingerprint -> 2566A must present CertTrustStatus.Changed and abort when rejected
+            string hostKey = TrustedHostStore.MakeHostKey("127.0.0.1", server.BoundPort);
+            trustStore.Trust(hostKey, "00:00:00:00", "CN=OldHost", "CN=OldHost");
+
+            using (var renderer = new VideoDisplayRenderer(dispatcher: null))
+            using (var client = new QuadrumPeerClient(trustStore, renderer))
+            {
+                CertTrustStatus? seenStatus = null;
+                var (ok, err) = await client.ConnectAsync(
+                    "127.0.0.1",
+                    server.BoundPort,
+                    approveCertificate: check =>
+                    {
+                        seenStatus = check.Status;
+                        return false; // User declines changed certificate
+                    },
+                    promptPin: () => "842196");
+
+                Assert.False(ok);
+                Assert.Equal(CertTrustStatus.Changed, seenStatus);
+                Assert.Contains("certificate", err ?? "", StringComparison.OrdinalIgnoreCase);
+            }
+
+            // 2. Approve new cert, supply wrong PIN -> host rejects authentication
+            using (var renderer = new VideoDisplayRenderer(dispatcher: null))
+            using (var client = new QuadrumPeerClient(trustStore, renderer))
+            {
+                var (ok, err) = await client.ConnectAsync(
+                    "127.0.0.1",
+                    server.BoundPort,
+                    approveCertificate: _ => true,
+                    promptPin: () => "000000");
+
+                Assert.False(ok);
+                Assert.Contains("PIN", err ?? "", StringComparison.OrdinalIgnoreCase);
+            }
+
+            // 3. Cert is now trusted (no callback needed), valid PIN succeeds, ListWindows & live H.264 stream decode cleanly
+            using var decodedThree = new ManualResetEventSlim(false);
+            int decodedW = 0;
+            int decodedH = 0;
+            int decodedCount = 0;
+
+            using (var renderer = new VideoDisplayRenderer(dispatcher: null)
+            {
+                OnFrameDecoded = (w, h) =>
+                {
+                    decodedW = w;
+                    decodedH = h;
+                    if (Interlocked.Increment(ref decodedCount) >= 3)
+                        decodedThree.Set();
+                },
+            })
+            using (var client = new QuadrumPeerClient(trustStore, renderer))
+            {
+                bool certCallbackCalled = false;
+                var (ok, err) = await client.ConnectAsync(
+                    "127.0.0.1",
+                    server.BoundPort,
+                    approveCertificate: _ => { certCallbackCalled = true; return true; },
+                    promptPin: () => "842196");
+
+                Assert.True(ok, err);
+                Assert.False(certCallbackCalled); // Already trusted!
+                Assert.Equal("Lab-Box", client.RemoteHostName);
+
+                var windows = await client.ListWindowsAsync();
+                Assert.NotNull(windows);
+
+                await client.StartStreamAsync(windowId: 0, fps: 30, audioEnabled: false);
+                Assert.True(decodedThree.Wait(TimeSpan.FromSeconds(6)), "Expected >= 3 live H.264 frames decoded over TLS 1.3.");
+                Assert.Equal(320, decodedW);
+                Assert.Equal(240, decodedH);
+                Assert.True(renderer.TotalDecodedFrames >= 3);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(hostDir, recursive: true); } catch { }
+            try { Directory.Delete(clientDir, recursive: true); } catch { }
+        }
+    }
+}
