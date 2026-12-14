@@ -329,4 +329,12 @@ public sealed class CoreLogicTests
         uint[] drained = logic.ResetAndDrainForwardedKeys();
         Assert.Equal([FullscreenKeyInterceptLogic.VkTab], drained);
     }
+
+    [Theory]
+    [InlineData(2308, true)]  // socket closed: the drop seen in Roda's test on 14 Dec 2026
+    [InlineData(264, true)]   // timed out
+    [InlineData(2055, false)] // sign-in refused: retrying would lock the account
+    [InlineData(7943, false)] // sign-in cancelled
+    public void RdpRetriesOnlyNetworkDrops(int reason, bool retry) =>
+        Assert.Equal(retry, RdpDisconnect.IsNetworkDrop(reason));
 }

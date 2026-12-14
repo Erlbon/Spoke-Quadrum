@@ -40,6 +40,8 @@ public partial class ViewerWindow : Window
     private VncRenderTarget? _vncTarget;
     private VncSessionDriver? _vncDriver;
     private RdpSessionHost? _rdpHost;
+    private readonly ReconnectPolicy _rdpReconnect = new();
+    private readonly DispatcherTimer _rdpRetryTimer;
     private TerminalEngineSession? _terminalSession;
     private WpfTerminalControl? _terminalControl;
     private VideoDisplayRenderer? _videoRenderer;
@@ -65,6 +67,13 @@ public partial class ViewerWindow : Window
 
         _chromeAutoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _chromeAutoHideTimer.Tick += OnChromeAutoHideTick;
+
+        _rdpRetryTimer = new DispatcherTimer();
+        _rdpRetryTimer.Tick += (_, _) =>
+        {
+            _rdpRetryTimer.Stop();
+            RetryRdp();
+        };
 
         _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(() =>
         {
@@ -137,6 +146,8 @@ public partial class ViewerWindow : Window
     {
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         WindowIdentity.DisableWindowsRounding(hwnd);
+        HwndSource.FromHwnd(hwnd)?.AddHook(DisplayMonitors.MaximizeToWorkArea);
+        DisplayMonitors.FitInWorkArea(hwnd);
         WindowIdentity.SetAppUserModelId(hwnd, _options.EffectiveAppUserModelId);
         _keyboardHook.Attach(hwnd);
         UpdateFullScreenKeyCapture();
@@ -221,9 +232,15 @@ public partial class ViewerWindow : Window
         host.Connected += () => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_rdpHost, host)) return;
+            _rdpRetryTimer.Stop();
+            _rdpReconnect.MarkConnected();
+            ExitCode = QuadrumExitCodes.NormalClose;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
             PlaceholderText.Visibility = Visibility.Collapsed;
             ReconnectStrip.Visibility = Visibility.Collapsed;
+            // The window may have changed size while the session was signing in
+            _resizeDebounce.Stop();
+            _resizeDebounce.Start();
             if (_isFullScreen && !ChromeHost.IsMouseOver && _openMenuCount == 0)
                 TuckFullScreenChrome();
             else
@@ -246,11 +263,31 @@ public partial class ViewerWindow : Window
             SetFullScreen(fs);
         });
 
-        host.Disconnected += (message, exitCode) => Dispatcher.BeginInvoke(() =>
+        host.Disconnected += (message, exitCode, reason) => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_rdpHost, host)) return;
-            ExitCode = exitCode;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+
+            // 2565A: a dropped network is retried quietly for two minutes before the session is given up
+            bool retrying = _rdpReconnect.Phase != ReconnectPhase.Connected;
+            if ((retrying || exitCode == QuadrumExitCodes.ConnectionLost) && RdpDisconnect.IsNetworkDrop(reason))
+            {
+                ExitCode = QuadrumExitCodes.ConnectionLost;
+                TimeSpan? delay = _rdpReconnect.NextDelay(DateTimeOffset.UtcNow);
+                ReconnectText.Text = _rdpReconnect.BannerText(_options.DisplayTitle);
+                StopReconnectButton.Visibility = delay.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                ReconnectNowButton.Visibility = Visibility.Visible;
+                ShowReconnectBanner();
+                if (delay is { } wait)
+                {
+                    _rdpRetryTimer.Interval = wait;
+                    _rdpRetryTimer.Start();
+                }
+                return;
+            }
+
+            // A retry that ends for another reason (sign-in cancelled or refused) is still a lost session
+            ExitCode = retrying ? QuadrumExitCodes.ConnectionLost : exitCode;
             ReconnectText.Text = message;
             StopReconnectButton.Visibility = Visibility.Collapsed;
             ReconnectNowButton.Visibility = Visibility.Visible;
@@ -268,6 +305,24 @@ public partial class ViewerWindow : Window
             ExitCode = QuadrumExitCodes.ConnectFailed;
             PlaceholderText.Text = $"Could not start Remote Desktop: {ex.Message}";
             PlaceholderText.Visibility = Visibility.Visible;
+        }
+    }
+
+    // The same control keeps what was typed at sign-in; a new one would ask for it again
+    private void RetryRdp()
+    {
+        if (_rdpHost == null) return;
+        _rdpRetryTimer.Stop();
+        var (wPx, hPx, _) = GetViewportPixels();
+        try
+        {
+            _rdpHost.Reconnect(wPx, hPx);
+        }
+        catch (Exception ex)
+        {
+            ReconnectText.Text = $"Could not reconnect: {ex.Message}";
+            ReconnectNowButton.Visibility = Visibility.Visible;
+            ShowReconnectBanner();
         }
     }
 
@@ -558,20 +613,14 @@ public partial class ViewerWindow : Window
             WindowState = WindowState.Normal;
             ResizeMode = ResizeMode.NoResize;
 
-            // 2563A: span all or chosen screens when configured; otherwise maximize on the current screen
+            // 2563A: span all or chosen screens when configured; otherwise cover the current screen.
+            // Exactly the screen's bounds, not Maximized: that is how Roda knows to take its bars away.
+            var hwnd = new WindowInteropHelper(this).Handle;
             var span = ScreenSelectionOptions.ComputeSpanBounds(DisplayMonitors.Enumerate(), _options.Screens);
             if (span.HasValue)
-            {
-                var dpi = VisualTreeHelper.GetDpi(this);
-                Left = span.Value.Left / dpi.DpiScaleX;
-                Top = span.Value.Top / dpi.DpiScaleY;
-                Width = span.Value.Width / dpi.DpiScaleX;
-                Height = span.Value.Height / dpi.DpiScaleY;
-            }
+                DisplayMonitors.Place(hwnd, span.Value.Left, span.Value.Top, span.Value.Width, span.Value.Height);
             else
-            {
-                WindowState = WindowState.Maximized;
-            }
+                DisplayMonitors.CoverScreen(hwnd);
 
             TuckFullScreenChrome();
             FullScreenButton.Content = "Windowed";
@@ -926,7 +975,17 @@ public partial class ViewerWindow : Window
     {
         _vncDriver?.StopReconnect();
         _quadrumCts?.Cancel();
-        if (_rdpHost != null) _rdpHost.DisconnectByUser();
+        if (_rdpHost != null)
+        {
+            if (_rdpReconnect.Phase == ReconnectPhase.Reconnecting)
+            {
+                _rdpRetryTimer.Stop();
+                _rdpReconnect.StopByUser();
+                ReconnectText.Text = _rdpReconnect.BannerText(_options.DisplayTitle);
+                StopReconnectButton.Visibility = Visibility.Collapsed;
+            }
+            _rdpHost.DisconnectByUser();
+        }
     }
 
     private void ReconnectNowButton_Click(object sender, RoutedEventArgs e)
@@ -949,7 +1008,7 @@ public partial class ViewerWindow : Window
         }
         if (_rdpHost != null)
         {
-            StartRdpSession();
+            RetryRdp();
             return;
         }
         if (_options.ParsedProtocol is SessionProtocol.Ssh or SessionProtocol.Wsl)
@@ -1159,6 +1218,7 @@ public partial class ViewerWindow : Window
     {
         _resizeDebounce.Stop();
         _chromeAutoHideTimer.Stop();
+        _rdpRetryTimer.Stop();
         _keyboardHook.Dispose();
         _quadrumUserDisconnected = true;
         _quadrumCts?.Cancel();

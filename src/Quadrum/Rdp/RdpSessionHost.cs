@@ -26,7 +26,7 @@ public sealed class RdpSessionHost : IDisposable
 
     public event Action? Connected;
     public event Action<int>? AutoReconnecting; // attempt number
-    public event Action<string, int>? Disconnected; // (message, exitCode)
+    public event Action<string, int, int>? Disconnected; // (message, exitCode, disconnect reason)
     public event Action<bool>? FullScreenRequested;
 
     public RdpSessionHost(SessionLaunchOptions options)
@@ -148,7 +148,6 @@ public sealed class RdpSessionHost : IDisposable
             if (_rdp.GetOcx() is IMsRdpClientNonScriptable5 nonScriptable)
             {
                 nonScriptable.AllowPromptingForCredentials = true;
-                nonScriptable.PromptForCredentials = string.IsNullOrWhiteSpace(_options.Username);
                 nonScriptable.WarnAboutClipboardRedirection = false;
                 nonScriptable.WarnAboutDirectXRedirection = false;
                 nonScriptable.WarnAboutPrinterRedirection = false;
@@ -165,8 +164,12 @@ public sealed class RdpSessionHost : IDisposable
         {
             _connected = true;
             Connected?.Invoke();
-            TryUpdateDisplay(initialDisplay.WidthPx, initialDisplay.HeightPx, initialDisplay.DesktopScalePercent);
         };
+
+        // The display cannot be resized before sign-in is done, so say "connected" again then
+        _rdp.OnLoginComplete += (_, _) => Connected?.Invoke();
+
+        _rdp.OnAutoReconnected += (_, _) => Connected?.Invoke();
 
         _rdp.OnAutoReconnecting2 += (_, e) =>
         {
@@ -188,9 +191,19 @@ public sealed class RdpSessionHost : IDisposable
             string msg = normal
                 ? $"Disconnected from {_options.DisplayTitle}."
                 : $"Remote Desktop disconnected (code {e.discReason}).";
-            Disconnected?.Invoke(msg, exitCode);
+            Disconnected?.Invoke(msg, exitCode, e.discReason);
         };
 
+        _rdp.Connect();
+    }
+
+    /// <summary>Connects the same control again after a drop (2565A).</summary>
+    public void Reconnect(int widthPx, int heightPx)
+    {
+        if (_disposed || _connected || _rdp.Connected != 0) return;
+        _userClosed = false;
+        _rdp.DesktopWidth = Math.Max(640, widthPx) & ~1;
+        _rdp.DesktopHeight = Math.Max(480, heightPx);
         _rdp.Connect();
     }
 
