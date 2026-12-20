@@ -14,14 +14,26 @@ using RoyalTerminal.Terminal;
 
 namespace Quadrum.Terminal;
 
+/// <summary>How a terminal looks: its font, the selection and cursor colours (ARGB, the cursor's alpha is ignored),
+/// and colours that replace others when drawn (the standard ANSI colours a tool asks for, swapped for a theme's).</summary>
+public sealed record TerminalLook(
+    string FontFamily,
+    uint Selection,
+    uint Cursor,
+    IReadOnlyDictionary<uint, uint> Replace);
+
 public sealed class WpfTerminalControl : FrameworkElement, IDisposable
 {
+    public static readonly TerminalLook DefaultLook = new(
+        "Cascadia Mono, Consolas, Lucida Console, Courier New", 0x663C5F86u, 0xFFE8A33Du, new Dictionary<uint, uint>());
+
     private readonly TerminalEngineSession _session;
     private readonly Dictionary<uint, SolidColorBrush> _brushCache = new();
-    private readonly Typeface _normalTypeface;
-    private readonly Typeface _boldTypeface;
-    private readonly Typeface _italicTypeface;
-    private readonly Typeface _boldItalicTypeface;
+    private TerminalLook _look = DefaultLook;
+    private Typeface _normalTypeface;
+    private Typeface _boldTypeface;
+    private Typeface _italicTypeface;
+    private Typeface _boldItalicTypeface;
 
     private double _fontSize = 13.5;
     private double _cellWidth = 8.0;
@@ -41,11 +53,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _fontSize = Math.Clamp(fontSize, 9.0, 28.0);
 
-        var family = new FontFamily("Cascadia Mono, Consolas, Lucida Console, Courier New");
-        _normalTypeface = new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        _boldTypeface = new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-        _italicTypeface = new Typeface(family, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
-        _boldItalicTypeface = new Typeface(family, FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
+        (_normalTypeface, _boldTypeface, _italicTypeface, _boldItalicTypeface) = BuildTypefaces(_look.FontFamily);
 
         Focusable = true;
         FocusVisualStyle = null;
@@ -62,6 +70,28 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     }
 
     public TerminalEngineSession Session => _session;
+
+    public void ApplyLook(TerminalLook look)
+    {
+        _look = look ?? throw new ArgumentNullException(nameof(look));
+        (_normalTypeface, _boldTypeface, _italicTypeface, _boldItalicTypeface) = BuildTypefaces(look.FontFamily);
+        _brushCache.Clear();
+        UpdateMetrics();
+        SyncGridSizeToBounds();
+        ScheduleRender();
+    }
+
+    private static (Typeface Normal, Typeface Bold, Typeface Italic, Typeface BoldItalic) BuildTypefaces(string familyName)
+    {
+        var family = new FontFamily(familyName);
+        return (
+            new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+            new Typeface(family, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
+            new Typeface(family, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal),
+            new Typeface(family, FontStyles.Italic, FontWeights.Bold, FontStretches.Normal));
+    }
+
+    private uint Replaced(uint argb) => _look.Replace.TryGetValue(argb, out uint themed) ? themed : argb;
 
     public double FontSize
     {
@@ -193,7 +223,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
         const double padY = 4.0;
 
         (int sCol, int sRow, int eCol, int eRow)? sel = GetNormalizedSelection();
-        SolidColorBrush selBrush = GetBrush(0x663C5F86u);
+        SolidColorBrush selBrush = GetBrush(_look.Selection);
 
         for (int r = 0; r < snap.Rows; r++)
         {
@@ -212,6 +242,8 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 bool inverse = (cell.Attributes & CellAttributes.Inverse) != 0;
                 uint fg = inverse ? (cell.HasBackground ? cell.Background : snap.DefaultBackground) : (cell.Foreground != 0 ? cell.Foreground : snap.DefaultForeground);
                 uint bg = inverse ? (cell.Foreground != 0 ? cell.Foreground : snap.DefaultForeground) : cell.Background;
+                fg = Replaced(fg);
+                bg = Replaced(bg);
 
                 if (inverse || (cell.HasBackground && bg != snap.DefaultBackground))
                 {
@@ -260,13 +292,14 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
             double cx = padX + snap.CursorCol * _cellWidth;
             double cy = padY + snap.CursorRow * _cellHeight;
             var cursorRect = new Rect(cx, cy, _cellWidth, _cellHeight);
+            uint cursorRgb = _look.Cursor & 0x00FFFFFFu;
             if (IsKeyboardFocused)
             {
-                dc.DrawRectangle(GetBrush(0x88E8A33Du), null, cursorRect);
+                dc.DrawRectangle(GetBrush(0x88000000u | cursorRgb), null, cursorRect);
             }
             else
             {
-                dc.DrawRectangle(null, new Pen(GetBrush(0xAAE8A33Du), 1.0), cursorRect);
+                dc.DrawRectangle(null, new Pen(GetBrush(0xAA000000u | cursorRgb), 1.0), cursorRect);
             }
         }
     }
