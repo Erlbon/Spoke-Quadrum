@@ -264,6 +264,11 @@ public partial class ViewerWindow : Window
             SetFullScreen(fs);
         });
 
+        host.WindowToggleRequested += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(_rdpHost, host)) ToggleWindowFromRemote();
+        });
+
         host.Disconnected += (message, exitCode, reason) => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_rdpHost, host)) return;
@@ -649,6 +654,15 @@ public partial class ViewerWindow : Window
             FullScreenButton.Content = "Full screen";
             UpdateFullScreenKeyCapture();
         }
+    }
+
+    /// <summary>The window button on Roda's bar in the session: full screen is put away, a window fills the screen.</summary>
+    internal void ToggleWindowFromRemote()
+    {
+        if (_isFullScreen)
+            WindowState = WindowState.Minimized;
+        else
+            SetFullScreen(true);
     }
 
     private void RevealFullScreenChrome()

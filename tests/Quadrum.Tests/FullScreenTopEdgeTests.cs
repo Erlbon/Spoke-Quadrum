@@ -17,6 +17,19 @@ public class FullScreenTopEdgeTests
     [Fact]
     public void FullScreen_PointerAtTheTopEdgeReachesTheBarTrigger() => OnWindowThread(CheckTopEdge);
 
+    [Fact]
+    public void RemoteWindowButton_MinimizesFullScreen_AndFillsTheScreenFromAWindow() => OnWindowThread(() =>
+    {
+        var window = new ViewerWindow(new SessionLaunchOptions { Protocol = "rdp", Host = "test.invalid" });
+        new WindowInteropHelper(window).EnsureHandle();
+
+        window.ToggleWindowFromRemote();
+        Assert.Equal((WindowState.Normal, ResizeMode.NoResize), (window.WindowState, window.ResizeMode));   // full screen
+        window.ToggleWindowFromRemote();
+        Assert.Equal(WindowState.Minimized, window.WindowState);
+        window.Close();
+    });
+
     // Seen on a live window: the control answers our own key-capture switch with "leave full screen"
     [Fact]
     public void KeyCaptureSwitch_DoesNotAskTheWindowToLeaveFullScreen() => OnWindowThread(() =>

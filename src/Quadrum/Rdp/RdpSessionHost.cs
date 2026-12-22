@@ -17,6 +17,9 @@ public sealed class RdpSessionHost : IDisposable
     private readonly SessionLaunchOptions _options;
     private readonly WindowsFormsHost _host;
     private readonly AxMsRdpClient9NotSafeForScripting _rdp;
+    // Roda in the session opens this channel to ask for the window (its RemoteSessionButtons); at most 7 characters
+    private const string RemoteWindowChannel = "RODAWIN";
+
     private bool _connectStarted;
     private bool _connected;
     private bool _userClosed;
@@ -29,6 +32,7 @@ public sealed class RdpSessionHost : IDisposable
     public event Action<int>? AutoReconnecting; // attempt number
     public event Action<string, int, int>? Disconnected; // (message, exitCode, disconnect reason)
     public event Action<bool>? FullScreenRequested;
+    public event Action? WindowToggleRequested;
 
     public RdpSessionHost(SessionLaunchOptions options)
     {
@@ -143,6 +147,13 @@ public sealed class RdpSessionHost : IDisposable
             {
             }
         }
+
+        _rdp.CreateVirtualChannels(RemoteWindowChannel);
+        _rdp.OnChannelReceivedData += (_, e) =>
+        {
+            if (e.chanName == RemoteWindowChannel && e.data == "window")
+                WindowToggleRequested?.Invoke();
+        };
 
         try
         {
