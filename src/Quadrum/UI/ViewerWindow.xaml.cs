@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using MarcusW.VncClient;
 using Quadrum.Core;
@@ -601,7 +602,7 @@ public partial class ViewerWindow : Window
         _rdpHost?.SetScaleMode(_scaleMode);
     }
 
-    private void SetFullScreen(bool enable)
+    internal void SetFullScreen(bool enable)
     {
         if (_isFullScreen == enable) return;
         _isFullScreen = enable;
@@ -612,6 +613,10 @@ public partial class ViewerWindow : Window
             _restoreState = WindowState;
             WindowState = WindowState.Normal;
             ResizeMode = ResizeMode.NoResize;
+            // The top bar is called by the screen's first pixel rows: the resize frame would keep the pointer's
+            // messages from WPF there (also with NoResize), and the edge line would lie above the trigger.
+            WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(0);
+            OuterFrame.BorderThickness = new Thickness(1, 0, 1, 1);
 
             // 2563A: span all or chosen screens when configured; otherwise cover the current screen.
             // Exactly the screen's bounds, not Maximized: that is how Roda knows to take its bars away.
@@ -629,6 +634,8 @@ public partial class ViewerWindow : Window
         {
             _chromeAutoHideTimer.Stop();
             ResizeMode = ResizeMode.CanResize;
+            WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(5);
+            OuterFrame.BorderThickness = new Thickness(1);
             WindowState = _restoreState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
             if (_restoreBounds.Width >= MinWidth && _restoreBounds.Height >= MinHeight)
             {
