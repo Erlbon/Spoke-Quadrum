@@ -201,14 +201,11 @@ public sealed class RdpSessionHost : IDisposable
         {
             bool wasConnected = _connected;
             _connected = false;
-            // DiscReason 1 = local user disconnect, 2 = remote logoff, 3 = remote admin disconnect
-            bool normal = _userClosed || e.discReason is 1 or 2;
+            var (msg, normal) = RdpDisconnect.Describe(
+                e.discReason, (int)_rdp.ExtendedDisconnectReason, _userClosed, _options.DisplayTitle);
             int exitCode = normal
                 ? QuadrumExitCodes.NormalClose
                 : wasConnected ? QuadrumExitCodes.ConnectionLost : QuadrumExitCodes.ConnectFailed;
-            string msg = normal
-                ? $"Disconnected from {_options.DisplayTitle}."
-                : $"Remote Desktop disconnected (code {e.discReason}).";
             Disconnected?.Invoke(msg, exitCode, e.discReason);
         };
 

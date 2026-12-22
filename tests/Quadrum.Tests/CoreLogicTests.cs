@@ -344,4 +344,10 @@ public sealed class CoreLogicTests
     [InlineData(7943, false)] // sign-in cancelled
     public void RdpRetriesOnlyNetworkDrops(int reason, bool retry) =>
         Assert.Equal(retry, RdpDisconnect.IsNetworkDrop(reason));
+
+    [Theory]
+    [InlineData(3, 12, "Signed out of PC.", true)]                      // the user signed out over there
+    [InlineData(3, 0, "Remote Desktop disconnected (code 3).", false)] // the server cut the session
+    public void RdpSignOutIsANormalEnd(int reason, int extended, string message, bool normal) =>
+        Assert.Equal((message, normal), RdpDisconnect.Describe(reason, extended, userClosed: false, "PC"));
 }
