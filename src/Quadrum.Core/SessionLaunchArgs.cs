@@ -81,6 +81,11 @@ public sealed class SessionLaunchOptions
     /// <summary>Optional config directory override (for Host/TrustedHostStore, card 2771B).</summary>
     public string? ConfigDir { get; set; }
 
+    /// <summary>The folder for trusted computers and the host certificate when running as the signed-in user.</summary>
+    public string ResolveConfigDir() => !string.IsNullOrWhiteSpace(ConfigDir)
+        ? ConfigDir.Trim()
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Spoke-Quadrum");
+
     /// <summary>Optional host access PIN for non-interactive/test host startup.</summary>
     public string? HostPin { get; set; }
 

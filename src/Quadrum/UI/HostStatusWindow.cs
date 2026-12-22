@@ -38,7 +38,7 @@ public sealed class HostStatusWindow : Window
             : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
         _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
-        _server = new QuadrumHostServer(IPAddress.Any, port, options.HostPin, options.ConfigDir);
+        _server = new QuadrumHostServer(IPAddress.Any, port, options.HostPin, options.ResolveConfigDir());
         _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
         _server.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);

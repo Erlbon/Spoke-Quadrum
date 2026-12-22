@@ -27,8 +27,7 @@ public sealed class QuadrumHostServer : IDisposable
     private readonly Func<int, int, int, byte[], bool>? _syntheticFrameGenerator;
     private readonly CancellationTokenSource _cts = new();
 
-    private int _failedPinAttempts;
-    private DateTimeOffset _lockoutUntil = DateTimeOffset.MinValue;
+    private readonly PinAttemptLimiter _pinLimiter = new();
     private Task? _acceptTask;
     private bool _disposed;
 
@@ -49,7 +48,7 @@ public sealed class QuadrumHostServer : IDisposable
         _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
         _certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir, _hostName);
         _fingerprint = QuadrumTlsIdentity.Sha256Fingerprint(_certificate);
-        _pin = string.IsNullOrWhiteSpace(pin) ? QuadrumTlsIdentity.GeneratePin(6) : pin.Trim();
+        _pin = string.IsNullOrWhiteSpace(pin) ? QuadrumTlsIdentity.GeneratePin() : pin.Trim();
         _syntheticFrameGenerator = syntheticFrameGenerator;
         _listener = new TcpListener(bindAddress, port);
     }
@@ -108,7 +107,11 @@ public sealed class QuadrumHostServer : IDisposable
             var auth = QuadrumFraming.DecodeControl(authFrame.Value.Payload);
             if (auth == null || auth.Type != "auth") return;
 
-            if (DateTimeOffset.UtcNow < _lockoutUntil)
+            bool? pinOk = _pinLimiter.Check(
+                ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address,
+                DateTimeOffset.UtcNow,
+                () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, _fingerprint, auth.PinProof ?? ""));
+            if (pinOk == null)
             {
                 await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
                 {
@@ -119,15 +122,8 @@ public sealed class QuadrumHostServer : IDisposable
                 return;
             }
 
-            bool ok = QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, _fingerprint, auth.PinProof ?? "");
-            if (!ok)
+            if (pinOk == false)
             {
-                int fails = Interlocked.Increment(ref _failedPinAttempts);
-                if (fails >= 5)
-                {
-                    _lockoutUntil = DateTimeOffset.UtcNow.AddSeconds(30);
-                    Interlocked.Exchange(ref _failedPinAttempts, 0);
-                }
                 await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
                 {
                     Type = "auth_ack",
@@ -137,7 +133,6 @@ public sealed class QuadrumHostServer : IDisposable
                 return;
             }
 
-            Interlocked.Exchange(ref _failedPinAttempts, 0);
             await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
             {
                 Type = "auth_ack",

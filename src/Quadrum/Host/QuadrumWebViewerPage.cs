@@ -93,7 +93,7 @@ public static class QuadrumWebViewerPage
       <form id="loginForm" class="card">
         <h2>Connect to Quadrum host</h2>
         <p>Direct LAN / Tailscale connection — enter the host access PIN (never stored).</p>
-        <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="Access PIN" required />
+        <input id="pinInput" type="password" autocomplete="off" placeholder="Access PIN" required />
         <div id="errBox" class="err"></div>
         <button type="submit">Connect</button>
       </form>

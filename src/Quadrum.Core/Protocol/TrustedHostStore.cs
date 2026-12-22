@@ -33,12 +33,12 @@ public sealed class TrustedHostRecord
 public sealed class TrustedHostStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
-    private readonly string? _filePath;
+    private readonly string _filePath;
     private readonly Dictionary<string, TrustedHostRecord> _records = new(StringComparer.OrdinalIgnoreCase);
 
-    public TrustedHostStore(string? filePath)
+    public TrustedHostStore(string configDir)
     {
-        _filePath = filePath;
+        _filePath = Path.Combine(configDir, "trusted-hosts.json");
         Load();
     }
 
@@ -58,6 +58,7 @@ public sealed class TrustedHostStore
 
     public void Trust(string hostKey, string fingerprint, string subject, string issuer)
     {
+        Load(); // another viewer window may have saved a computer since this one started
         _records[hostKey] = new TrustedHostRecord
         {
             Fingerprint = fingerprint,
@@ -76,7 +77,7 @@ public sealed class TrustedHostStore
 
     private void Load()
     {
-        if (string.IsNullOrWhiteSpace(_filePath) || !File.Exists(_filePath)) return;
+        if (!File.Exists(_filePath)) return;
         try
         {
             var dict = JsonSerializer.Deserialize<Dictionary<string, TrustedHostRecord>>(File.ReadAllText(_filePath));
@@ -91,11 +92,9 @@ public sealed class TrustedHostStore
 
     private void Save()
     {
-        if (string.IsNullOrWhiteSpace(_filePath)) return;
         try
         {
-            string? dir = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
             string tmp = _filePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(_records, JsonOpts));
             File.Move(tmp, _filePath, overwrite: true);

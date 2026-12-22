@@ -39,17 +39,21 @@ public sealed class ProtocolAndTrustTests
     [Fact]
     public void TrustedHostStore_TracksFirstTimeTrustedAndChangedFingerprints()
     {
-        string dir = Path.Combine(Path.GetTempPath(), "quadrum-test-trust-" + Guid.NewGuid().ToString("N"));
+        string dir = Directory.CreateTempSubdirectory("quadrum-test-trust-").FullName;
         try
         {
             string key = TrustedHostStore.MakeHostKey("Office-PC.local", 39481);
             var store = new TrustedHostStore(dir);
+            var openWindow = new TrustedHostStore(dir);
 
             var first = store.Check(key, "AA:11", "CN=Office", "CN=Office");
             Assert.Equal(CertTrustStatus.FirstTime, first.Status);
             Assert.Null(first.PreviousFingerprint);
 
             store.Trust(key, "AA:11", "CN=Office", "CN=Office");
+
+            // A window that was already open keeps the first computer when it saves another
+            openWindow.Trust("other-pc:39481", "CC:33", "CN=Other", "CN=Other");
 
             // Reload from disk to verify persistence
             var reloaded = new TrustedHostStore(dir);

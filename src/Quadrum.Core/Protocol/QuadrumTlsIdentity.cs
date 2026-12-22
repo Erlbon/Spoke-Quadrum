@@ -94,12 +94,12 @@ public static class QuadrumTlsIdentity
         return Convert.ToHexString(buf);
     }
 
-    public static string GeneratePin(int digits = 6)
-    {
-        int max = (int)Math.Pow(10, Math.Clamp(digits, 6, 8));
-        int val = RandomNumberGenerator.GetInt32(0, max);
-        return val.ToString($"D{Math.Clamp(digits, 6, 8)}");
-    }
+    /// <summary>
+    /// 12 characters (about 59 bits): whoever receives a PIN proof can test guesses offline, so a short PIN would fall at once.
+    /// Leaves out i, l, o, 0 and 1, which are easy to misread.
+    /// </summary>
+    public static string GeneratePin() =>
+        RandomNumberGenerator.GetString("abcdefghjkmnpqrstuvwxyz23456789", 12);
 
     /// <summary>Channel-bound HMAC-SHA256 proof binding PIN, server nonce, and server certificate fingerprint.</summary>
     public static string ComputePinProof(string pin, string nonceHex, string certFingerprint)

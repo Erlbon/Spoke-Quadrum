@@ -36,8 +36,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
     private readonly Func<int, int, int, byte[], bool>? _syntheticFrameGenerator;
     private readonly CancellationTokenSource _cts = new();
 
-    private int _failedPinAttempts;
-    private DateTimeOffset _lockoutUntil = DateTimeOffset.MinValue;
+    private readonly PinAttemptLimiter _pinLimiter = new();
     private Task? _acceptTask;
     private bool _disposed;
 
@@ -120,7 +119,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
                 await stream.WriteAsync(Encoding.ASCII.GetBytes(handshake), ct).ConfigureAwait(false);
 
                 using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(20));
-                await HandleWebSocketSessionAsync(ws, ct).ConfigureAwait(false);
+                await HandleWebSocketSessionAsync(ws, ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -162,7 +161,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
         return null;
     }
 
-    private async Task HandleWebSocketSessionAsync(WebSocket ws, CancellationToken hostCt)
+    private async Task HandleWebSocketSessionAsync(WebSocket ws, IPAddress remoteAddress, CancellationToken hostCt)
     {
         using var writeLock = new SemaphoreSlim(1, 1);
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
@@ -182,24 +181,22 @@ public sealed class QuadrumWebViewerServer : IDisposable
         var authMsg = await ReadControlMessageAsync(ws, ct).ConfigureAwait(false);
         if (authMsg == null || authMsg.Type != "auth") return;
 
-        if (DateTimeOffset.UtcNow < _lockoutUntil)
+        bool? pinOk = _pinLimiter.Check(
+            remoteAddress,
+            DateTimeOffset.UtcNow,
+            () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, "web", authMsg.PinProof ?? ""));
+        if (pinOk == null)
         {
             await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed PIN attempts." }).ConfigureAwait(false);
             return;
         }
 
-        if (!QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, "web", authMsg.PinProof ?? ""))
+        if (pinOk == false)
         {
-            if (Interlocked.Increment(ref _failedPinAttempts) >= 5)
-            {
-                _lockoutUntil = DateTimeOffset.UtcNow.AddSeconds(30);
-                Interlocked.Exchange(ref _failedPinAttempts, 0);
-            }
             await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Incorrect access PIN." }).ConfigureAwait(false);
             return;
         }
 
-        Interlocked.Exchange(ref _failedPinAttempts, 0);
         await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = true, HostName = _hostName }).ConfigureAwait(false);
         OnStatus?.Invoke("Browser viewer connected");
 

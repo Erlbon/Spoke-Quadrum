@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace Quadrum.Service;
@@ -125,48 +123,20 @@ public static class QuadrumServiceManager
                 return false;
             }
 
-            if (IsProtectedSystemInstallPath(full))
-                return true;
-
-            if (dir.StartsWith(@"\\", StringComparison.Ordinal))
+            string? parent = Path.GetDirectoryName(dir);
+            string[] roots =
             {
-                errorMessage = "Quadrum Windows Service cannot be installed from a network/UNC path.";
-                return false;
-            }
-
-            string normDir = NormalizeDir(dir);
-            string? root = Path.GetPathRoot(dir);
-            if (string.IsNullOrWhiteSpace(root) || string.Equals(normDir, NormalizeDir(root), StringComparison.OrdinalIgnoreCase))
-            {
-                errorMessage = "Quadrum Windows Service cannot be installed directly in a drive root.";
-                return false;
-            }
-
-            var driveInfo = new DriveInfo(root);
-            if (driveInfo.DriveType != DriveType.Fixed || !string.Equals(driveInfo.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
-            {
-                errorMessage = "Quadrum Windows Service requires a local fixed NTFS drive.";
-                return false;
-            }
-
-            string[] disallowed =
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                Path.GetTempPath(),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
             };
-            foreach (string bad in disallowed)
+            // Elsewhere an ordinary user may be able to rename a parent folder and put their own Quadrum.exe in its place.
+            if (!roots.Contains(parent, StringComparer.OrdinalIgnoreCase))
             {
-                if (!string.IsNullOrWhiteSpace(bad) && normDir.StartsWith(NormalizeDir(bad), StringComparison.OrdinalIgnoreCase))
-                {
-                    errorMessage = "Quadrum Windows Service cannot be installed inside a user profile, Temp, or Windows directory.";
-                    return false;
-                }
+                errorMessage = $@"The Quadrum service runs as SYSTEM, so Quadrum must be in its own folder directly in Program Files, for example {roots[0]}\Spoke-Quadrum. It is now in {dir}.";
+                return false;
             }
 
-            HardenDirectoryAcl(dir);
+            ServiceFolderSecurity.ResetToInherited(new DirectoryInfo(dir), ServiceFolderSecurity.Administrators);
             return true;
         }
         catch (Exception ex)
@@ -174,44 +144,6 @@ public static class QuadrumServiceManager
             errorMessage = $"Failed to secure service directory ACL: {ex.Message}";
             return false;
         }
-    }
-
-    private static bool IsProtectedSystemInstallPath(string fullExePath)
-    {
-        string? dir = Path.GetDirectoryName(fullExePath);
-        if (string.IsNullOrWhiteSpace(dir)) return false;
-        string normDir = NormalizeDir(dir);
-        string[] roots =
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-        };
-        return roots.Any(r => !string.IsNullOrWhiteSpace(r) && normDir.StartsWith(NormalizeDir(r), StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static string NormalizeDir(string path) =>
-        Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-    private static void HardenDirectoryAcl(string installDir)
-    {
-        var systemSid = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
-        var adminsSid = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
-        var usersSid = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-
-        var dirInfo = new DirectoryInfo(installDir);
-        if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidOperationException("Install directory cannot be a symlink or junction.");
-
-        var sec = dirInfo.GetAccessControl();
-        sec.SetOwner(adminsSid);
-        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (FileSystemAccessRule rule in sec.GetAccessRules(true, false, typeof(SecurityIdentifier)))
-            sec.RemoveAccessRuleSpecific(rule);
-
-        sec.AddAccessRule(new FileSystemAccessRule(systemSid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        sec.AddAccessRule(new FileSystemAccessRule(adminsSid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        sec.AddAccessRule(new FileSystemAccessRule(usersSid, FileSystemRights.ReadAndExecute, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        dirInfo.SetAccessControl(sec);
     }
 
     public static bool InstallOrUpdateAndStart(string? exePath, out string? errorMessage)
@@ -226,10 +158,19 @@ public static class QuadrumServiceManager
             return false;
         }
 
+        try
+        {
+            QuadrumServiceConstants.EnsureProgramDataDirectories();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Could not secure {QuadrumServiceConstants.ProgramDataDir}: {ex.Message}";
+            return false;
+        }
+
         if (!EnsureProtectedServiceInstallDirectory(resolvedExe, out errorMessage))
             return false;
 
-        QuadrumServiceConstants.EnsureProgramDataDirectories();
         EnsureSoftwareSasPolicyEnabled();
 
         string binaryCmd = $"\"{resolvedExe}\" --service";
@@ -418,6 +359,7 @@ public static class QuadrumServiceManager
     {
         bool ok = InstallOrUpdateAndStart(Environment.ProcessPath, out string? err);
         QuadrumServiceConstants.AppendLog(ok ? "CLI --install-service succeeded." : $"CLI --install-service failed: {err}");
+        if (!ok) Console.Error.WriteLine(err);
         return ok ? 0 : 1;
     }
 
