@@ -17,10 +17,14 @@ public sealed class RdpSessionHost : IDisposable
     private readonly SessionLaunchOptions _options;
     private readonly WindowsFormsHost _host;
     private readonly AxMsRdpClient9NotSafeForScripting _rdp;
+    // Roda in the session opens this channel to ask for the window (its RemoteSessionButtons); at most 7 characters
+    private const string RemoteWindowChannel = "RODAWIN";
+
     private bool _connectStarted;
     private bool _connected;
     private bool _userClosed;
     private bool _disposed;
+    private bool _switchingKeyCapture;
 
     public UIElement Element => _host;
 
@@ -28,6 +32,7 @@ public sealed class RdpSessionHost : IDisposable
     public event Action<int>? AutoReconnecting; // attempt number
     public event Action<string, int, int>? Disconnected; // (message, exitCode, disconnect reason)
     public event Action<bool>? FullScreenRequested;
+    public event Action? WindowToggleRequested;
 
     public RdpSessionHost(SessionLaunchOptions options)
     {
@@ -143,6 +148,13 @@ public sealed class RdpSessionHost : IDisposable
             }
         }
 
+        _rdp.CreateVirtualChannels(RemoteWindowChannel);
+        _rdp.OnChannelReceivedData += (_, e) =>
+        {
+            if (e.chanName == RemoteWindowChannel && e.data == "window")
+                WindowToggleRequested?.Invoke();
+        };
+
         try
         {
             if (_rdp.GetOcx() is IMsRdpClientNonScriptable5 nonScriptable)
@@ -176,8 +188,8 @@ public sealed class RdpSessionHost : IDisposable
             AutoReconnecting?.Invoke(e.attemptCount);
         };
 
-        _rdp.OnRequestGoFullScreen += (_, _) => FullScreenRequested?.Invoke(true);
-        _rdp.OnRequestLeaveFullScreen += (_, _) => FullScreenRequested?.Invoke(false);
+        _rdp.OnRequestGoFullScreen += (_, _) => { if (!_switchingKeyCapture) FullScreenRequested?.Invoke(true); };
+        _rdp.OnRequestLeaveFullScreen += (_, _) => { if (!_switchingKeyCapture) FullScreenRequested?.Invoke(false); };
 
         _rdp.OnDisconnected += (_, e) =>
         {
@@ -247,11 +259,14 @@ public sealed class RdpSessionHost : IDisposable
         if (_disposed) return;
         try
         {
+            // the control answers this with a request to go or leave full screen: our own echo, not the user's
+            _switchingKeyCapture = true;
             _rdp.FullScreen = fullScreen;
         }
         catch
         {
         }
+        finally { _switchingKeyCapture = false; }
     }
 
     public void TryUpdateDisplay(uint widthPx, uint heightPx, uint desktopScalePercent = 100)

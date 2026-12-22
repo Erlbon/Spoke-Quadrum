@@ -26,6 +26,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Quadrum.Core\Quadrum.Core.csproj" />
     <ProjectReference Include="..\Roda.TerminalCore\Roda.TerminalCore.csproj" />
+    <InternalsVisibleTo Include="Quadrum.Tests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -55,9 +55,30 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <!-- the top bar's icons, one thin line on a 16 grid in the button's own colour -->
+        <Geometry x:Key="IconApps">M2,2 h5 v5 h-5 z M9,2 h5 v5 h-5 z M2,9 h5 v5 h-5 z M9,9 h5 v5 h-5 z</Geometry>
+        <Geometry x:Key="IconSoundOn">M2,6 h2.5 l3.5,-3 v10 l-3.5,-3 h-2.5 z M10.5,5.5 a3.5,3.5 0 0 1 0,5 M12.5,3.5 a6,6 0 0 1 0,9</Geometry>
+        <Geometry x:Key="IconSoundMuted">M2,6 h2.5 l3.5,-3 v10 l-3.5,-3 h-2.5 z M10.5,6 l4,4 M14.5,6 l-4,4</Geometry>
+        <Geometry x:Key="IconCopy">M5.5,5.5 h8 v9 h-8 z M3,11.5 v-10 h8 v2</Geometry>
+        <Geometry x:Key="IconPaste">M5.5,3 h-2.5 v11.5 h10 v-11.5 h-2.5 M5.5,1.5 h5 v3 h-5 z M5.5,8 h5 M5.5,11 h5</Geometry>
+        <Geometry x:Key="IconKeyboard">M1.5,4 h13 v8 h-13 z M4,6.5 h0.5 M6.5,6.5 h0.5 M9,6.5 h0.5 M11.5,6.5 h0.5 M4.5,9.5 h7</Geometry>
+        <Geometry x:Key="IconScaleFit">M1.5,2.5 h13 v11 h-13 z M5,10.5 l6,-5 M8.5,5.5 h2.5 v2.5 M5,8 v2.5 h2.5</Geometry>
+        <Geometry x:Key="IconScaleActual">M2.5,5.5 l1.5,-1 v7 M8,6.5 v0.5 M8,9.5 v0.5 M11,5.5 l1.5,-1 v7</Geometry>
+        <Geometry x:Key="IconFullScreen">M2,6 v-4 h4 M10,2 h4 v4 M14,10 v4 h-4 M6,14 h-4 v-4</Geometry>
+        <Geometry x:Key="IconWindowed">M6,2 v4 h-4 M14,6 h-4 v-4 M10,14 v-4 h4 M2,10 h4 v4</Geometry>
+        <Geometry x:Key="IconDisconnect">M3.6,8.4 l4,4 l-1.2,1.2 a2.83,2.83 0 0 1 -4,-4 z M2.4,13.6 l-1.4,1.4 M5.2,10 l1.6,-1.6 M6,10.8 l1.6,-1.6 M8.4,3.6 l4,4 l1.2,-1.2 a2.83,2.83 0 0 0 -4,-4 z M13.6,2.4 l1.4,-1.4</Geometry>
+        <Style x:Key="BarIcon" TargetType="Path">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+            <Setter Property="StrokeThickness" Value="1.2" />
+            <Setter Property="StrokeStartLineCap" Value="Round" />
+            <Setter Property="StrokeEndLineCap" Value="Round" />
+            <Setter Property="StrokeLineJoin" Value="Round" />
+        </Style>
     </Window.Resources>
 
-    <Border BorderBrush="{DynamicResource QuadrumBarEdge}" BorderThickness="1">
+    <Border x:Name="OuterFrame" BorderBrush="{DynamicResource QuadrumBarEdge}" BorderThickness="1">
         <Grid x:Name="RootGrid">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -72,14 +93,17 @@
                     Visibility="Collapsed"
                     Background="{DynamicResource QuadrumSurface}"
                     BorderBrush="{DynamicResource QuadrumAccent}"
-                    BorderThickness="0,1,0,1" />
+                    BorderThickness="0,1,0,1"
+                    MouseEnter="TopBorderlineTrigger_MouseEnter" />
 
             <!-- 2564A: 3 px top borderline trigger in Row 1 (above ViewportGrid) so Win32 HWND airspace
                  never covers it over WindowsFormsHost/RDP. Mutually exclusive with ChromeHost. -->
             <Border x:Name="TopBorderlineTrigger"
                     Grid.Row="1"
-                    Height="3"
+                    Height="4"
                     Background="{DynamicResource QuadrumCanvasBg}"
+                    BorderBrush="{DynamicResource QuadrumBarEdge}"
+                    BorderThickness="0,1,0,0"
                     Visibility="Collapsed"
                     MouseEnter="TopBorderlineTrigger_MouseEnter" />
 
@@ -131,57 +155,73 @@
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
                         <Button x:Name="AppsButton"
-                                Content="Apps ▾"
+                                ToolTip="Switch remote app or desktop"
                                 Visibility="Collapsed"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Switch remote app or desktop"
                                 Margin="0,0,4,0"
-                                Click="AppsButton_Click" />
+                                Click="AppsButton_Click">
+                            <Path Data="{StaticResource IconApps}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="AudioButton"
-                                Content="Audio: On"
+                                ToolTip="Sound: on"
                                 Visibility="Collapsed"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Toggle remote audio"
                                 Margin="0,0,4,0"
-                                Click="AudioButton_Click" />
+                                Click="AudioButton_Click">
+                            <Path Data="{StaticResource IconSoundOn}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="CopyButton"
-                                Content="Copy"
+                                ToolTip="Copy"
                                 Visibility="Collapsed"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Copy terminal selection"
                                 Margin="0,0,4,0"
-                                Click="CopyButton_Click" />
+                                Click="CopyButton_Click">
+                            <Path Data="{StaticResource IconCopy}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="PasteButton"
-                                Content="Paste"
+                                ToolTip="Paste"
                                 Visibility="Collapsed"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Paste into terminal"
                                 Margin="0,0,4,0"
-                                Click="PasteButton_Click" />
+                                Click="PasteButton_Click">
+                            <Path Data="{StaticResource IconPaste}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="SendKeysButton"
-                                Content="Send keys"
+                                ToolTip="Send keys"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Send keys"
                                 Margin="0,0,4,0"
-                                Click="SendKeysButton_Click" />
+                                Click="SendKeysButton_Click">
+                            <Path Data="{StaticResource IconKeyboard}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="ScaleButton"
-                                Content="Scale: Fit"
+                                ToolTip="Scale: fit to window"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Scale"
                                 Margin="0,0,4,0"
-                                Click="ScaleButton_Click" />
+                                Click="ScaleButton_Click">
+                            <Path Data="{StaticResource IconScaleFit}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="FullScreenButton"
-                                Content="Full screen"
+                                ToolTip="Full screen"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Full screen"
                                 Margin="0,0,4,0"
-                                Click="FullScreenButton_Click" />
+                                Click="FullScreenButton_Click">
+                            <Path Data="{StaticResource IconFullScreen}" Style="{StaticResource BarIcon}" />
+                        </Button>
                         <Button x:Name="DisconnectButton"
-                                Content="Disconnect"
+                                ToolTip="Disconnect"
                                 Foreground="{DynamicResource QuadrumDangerText}"
                                 Style="{StaticResource RodaRaisedButton}"
                                 AutomationProperties.Name="Disconnect"
-                                Click="DisconnectButton_Click" />
+                                Click="DisconnectButton_Click">
+                            <Path Data="{StaticResource IconDisconnect}" Style="{StaticResource BarIcon}" />
+                        </Button>
                     </StackPanel>
                 </Grid>
 
