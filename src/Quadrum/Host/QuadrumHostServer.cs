@@ -18,6 +18,10 @@ namespace Quadrum.Host;
 /// </summary>
 public sealed class QuadrumHostServer : IDisposable
 {
+    private static readonly TimeSpan TlsHandshakeTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SignInTime = TimeSpan.FromMinutes(5); // a person compares the fingerprint and types the PIN
+    private const int MaxSignInFrameBytes = 4096;
+
     private readonly X509Certificate2 _certificate;
     private readonly string _fingerprint;
     private readonly string _pin;
@@ -28,10 +32,12 @@ public sealed class QuadrumHostServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
 
     private readonly PinAttemptLimiter _pinLimiter = new();
+    private readonly SignInSlots _signInSlots = new();
     private Task? _acceptTask;
     private bool _disposed;
 
     public int BoundPort { get; private set; }
+    internal X509Certificate2 Certificate => _certificate;
     public string CertFingerprint => _fingerprint;
     public string Pin => _pin;
     public Action? OnRequestSas { get => _input.OnRequestSas; set => _input.OnRequestSas = value; }
@@ -57,7 +63,7 @@ public sealed class QuadrumHostServer : IDisposable
     {
         _listener.Start();
         BoundPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        OnStatus?.Invoke($"Quadrum Host listening on port {BoundPort} (PIN {_pin})");
+        OnStatus?.Invoke($"Quadrum Host listening on port {BoundPort}");
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
     }
 
@@ -86,29 +92,37 @@ public sealed class QuadrumHostServer : IDisposable
 
         try
         {
+            IPAddress remoteAddress = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address;
+            using var slot = _signInSlots.TryTake(remoteAddress);
+            if (slot == null) return;
+            using var signInCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            signInCts.CancelAfter(TlsHandshakeTime);
+            var signInCt = signInCts.Token;
+
             await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
             {
                 ServerCertificate = _certificate,
                 ClientCertificateRequired = false,
                 EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-            }, ct).ConfigureAwait(false);
+            }, signInCt).ConfigureAwait(false);
 
+            signInCts.CancelAfter(SignInTime);
             string nonce = QuadrumTlsIdentity.GenerateNonceHex();
             await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
             {
                 Type = "challenge",
                 HostName = _hostName,
                 Nonce = nonce,
-            }, ct).ConfigureAwait(false);
+            }, signInCt).ConfigureAwait(false);
 
-            var authFrame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
+            var authFrame = await QuadrumFraming.ReadFrameAsync(ssl, signInCt, MaxSignInFrameBytes).ConfigureAwait(false);
             if (authFrame == null || authFrame.Value.Kind != QuadrumFrameKind.Control) return;
             var auth = QuadrumFraming.DecodeControl(authFrame.Value.Payload);
             if (auth == null || auth.Type != "auth") return;
 
             bool? pinOk = _pinLimiter.Check(
-                ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address,
+                remoteAddress,
                 DateTimeOffset.UtcNow,
                 () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, _fingerprint, auth.PinProof ?? ""));
             if (pinOk == null)
@@ -118,7 +132,7 @@ public sealed class QuadrumHostServer : IDisposable
                     Type = "auth_ack",
                     Accepted = false,
                     Reason = "Too many failed PIN attempts. Try again shortly.",
-                }, ct).ConfigureAwait(false);
+                }, signInCt).ConfigureAwait(false);
                 return;
             }
 
@@ -129,7 +143,7 @@ public sealed class QuadrumHostServer : IDisposable
                     Type = "auth_ack",
                     Accepted = false,
                     Reason = "Incorrect access PIN.",
-                }, ct).ConfigureAwait(false);
+                }, signInCt).ConfigureAwait(false);
                 return;
             }
 
@@ -138,7 +152,8 @@ public sealed class QuadrumHostServer : IDisposable
                 Type = "auth_ack",
                 Accepted = true,
                 HostName = _hostName,
-            }, ct).ConfigureAwait(false);
+            }, signInCt).ConfigureAwait(false);
+            slot.Dispose();
 
             OnStatus?.Invoke($"Client connected from {tcp.Client.RemoteEndPoint}");
 

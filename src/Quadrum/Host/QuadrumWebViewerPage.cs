@@ -3,8 +3,8 @@ namespace Quadrum.Host;
 /// <summary>
 /// Self-contained zero-install HTML5 + WebCodecs H.264 browser viewer served optionally on LAN/Tailscale
 /// (cards 2578A, 2912A). Zero external CDNs, zero fonts fetched from the internet, zero phone-home.
-/// Includes a compact pure-JS SHA-256/HMAC-SHA256 helper so PIN auth works on non-localhost LAN HTTP origins
-/// where browsers disable <c>crypto.subtle</c>.
+/// Includes a compact pure-JS SHA-256/HMAC-SHA256 helper so PIN auth works where a browser disables
+/// <c>crypto.subtle</c> because of the self-signed certificate.
 /// </summary>
 public static class QuadrumWebViewerPage
 {
@@ -102,7 +102,7 @@ public static class QuadrumWebViewerPage
 </div>
 <script>
 (() => {
-  // Pure-JS SHA-256 & HMAC-SHA256 so PIN auth works on non-localhost LAN HTTP origins
+  // Pure-JS SHA-256 & HMAC-SHA256 so PIN auth works without crypto.subtle
   const K = new Uint32Array([
     0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
     0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,

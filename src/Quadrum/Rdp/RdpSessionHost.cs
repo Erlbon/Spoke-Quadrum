@@ -9,7 +9,7 @@ namespace Quadrum.Rdp;
 /// <summary>
 /// Hosts Windows' native RDP ActiveX control via Devolutions' MIT <c>Devolutions.MsRdpEx</c> interop package
 /// (control only, never hooking mstsc.exe, card 2561A).
-/// Enforces NLA (2566A), applies per-computer device redirection (2562A), dynamically resizes the remote desktop
+/// Offers NLA (2566A), applies per-computer device redirection (2562A), dynamically resizes the remote desktop
 /// on window/DPI changes (2563A), and forwards Windows keys only while full screen (2564A).
 /// </summary>
 public sealed class RdpSessionHost : IDisposable
@@ -72,7 +72,7 @@ public sealed class RdpSessionHost : IDisposable
         var adv = _rdp.AdvancedSettings9;
         adv.RDPPort = _options.Port is >= 1 and <= 65535 ? _options.Port : 3389;
 
-        // 2566A: Network Level Authentication always; warn/stop on untrusted server certs
+        // 2566A: offer Network Level Authentication, but a server without it is not refused; warn when the server's identity cannot be verified
         adv.EnableCredSspSupport = true;
         adv.AuthenticationLevel = 2;
 

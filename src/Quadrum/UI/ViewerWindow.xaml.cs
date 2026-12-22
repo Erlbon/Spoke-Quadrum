@@ -365,7 +365,6 @@ public partial class ViewerWindow : Window
                 _ = ReconnectQuadrumLoopAsync(reason);
         });
 
-        _quadrumSessionPin = _options.HostPin;
         _quadrumCts = new CancellationTokenSource();
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
     }

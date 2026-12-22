@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -13,7 +15,7 @@ using Quadrum.Core.Protocol;
 namespace Quadrum.Host;
 
 /// <summary>
-/// Opt-in zero-install LAN/Tailscale HTTP + WebSocket browser viewer server (cards 2578A, 2912A).
+/// Opt-in zero-install LAN/Tailscale HTTPS + WebSocket browser viewer server (cards 2578A, 2912A).
 /// Uses raw <see cref="TcpListener"/> + RFC 6455 <see cref="WebSocket.CreateFromStream"/> so it needs zero
 /// administrator privileges (no <c>netsh http add urlacl</c>) and zero external packages.
 /// Streams H.264 Annex-B frames via <c>quadrum_media.dll</c> to the browser's WebCodecs <c>VideoDecoder</c>.
@@ -29,6 +31,9 @@ public sealed class QuadrumWebViewerServer : IDisposable
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    private static readonly TimeSpan SignInTime = TimeSpan.FromSeconds(15); // the page answers the challenge by itself
+
+    private readonly X509Certificate2 _certificate;
     private readonly string _pin;
     private readonly string _hostName;
     private readonly TcpListener _listener;
@@ -37,6 +42,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
 
     private readonly PinAttemptLimiter _pinLimiter = new();
+    private readonly SignInSlots _signInSlots = new();
     private Task? _acceptTask;
     private bool _disposed;
 
@@ -46,10 +52,12 @@ public sealed class QuadrumWebViewerServer : IDisposable
     public QuadrumWebViewerServer(
         IPAddress bindAddress,
         int port,
+        X509Certificate2 certificate,
         string pin,
         string? hostName = null,
         Func<int, int, int, byte[], bool>? syntheticFrameGenerator = null)
     {
+        _certificate = certificate;
         _pin = pin;
         _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
         _syntheticFrameGenerator = syntheticFrameGenerator;
@@ -60,7 +68,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
     {
         _listener.Start();
         BoundPort = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        OnStatus?.Invoke($"LAN browser viewer listening on HTTP port {BoundPort}");
+        OnStatus?.Invoke("Browser viewer is on. The browser warns about the certificate: check that it shows the fingerprint above.");
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
     }
 
@@ -82,11 +90,20 @@ public sealed class QuadrumWebViewerServer : IDisposable
     private async Task HandleHttpOrWsAsync(TcpClient tcp, CancellationToken ct)
     {
         using var tcpScope = tcp;
-        using var stream = tcp.GetStream();
 
         try
         {
-            string? requestHead = await ReadHttpHeadersAsync(stream, ct).ConfigureAwait(false);
+            IPAddress remoteAddress = ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address;
+            using var slot = _signInSlots.TryTake(remoteAddress);
+            if (slot == null) return;
+            using var signInCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            signInCts.CancelAfter(SignInTime);
+            var signInCt = signInCts.Token;
+
+            using var stream = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+            await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = _certificate }, signInCt).ConfigureAwait(false);
+
+            string? requestHead = await ReadHttpHeadersAsync(stream, signInCt).ConfigureAwait(false);
             if (string.IsNullOrEmpty(requestHead)) return;
 
             string[] lines = requestHead.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
@@ -110,16 +127,24 @@ public sealed class QuadrumWebViewerServer : IDisposable
                 && string.Equals(upg, "websocket", StringComparison.OrdinalIgnoreCase)
                 && headers.TryGetValue("Sec-WebSocket-Key", out string? wsKey))
             {
+                // Browsers let any website open a WebSocket here, but always say which site it was.
+                if (headers.TryGetValue("Origin", out string? origin)
+                    && !string.Equals(origin, $"https://{headers.GetValueOrDefault("Host")}", StringComparison.OrdinalIgnoreCase))
+                {
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), signInCt).ConfigureAwait(false);
+                    return;
+                }
+
                 string accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(wsKey + WsMagicGuid)));
                 string handshake =
                     "HTTP/1.1 101 Switching Protocols\r\n" +
                     "Upgrade: websocket\r\n" +
                     "Connection: Upgrade\r\n" +
                     $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(handshake), ct).ConfigureAwait(false);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(handshake), signInCt).ConfigureAwait(false);
 
                 using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(20));
-                await HandleWebSocketSessionAsync(ws, ((IPEndPoint)tcp.Client.RemoteEndPoint!).Address, ct).ConfigureAwait(false);
+                await HandleWebSocketSessionAsync(ws, remoteAddress, slot, signInCt, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -132,13 +157,13 @@ public sealed class QuadrumWebViewerServer : IDisposable
                     "Cache-Control: no-store\r\n" +
                     $"Content-Length: {body.Length}\r\n" +
                     "Connection: close\r\n\r\n";
-                await stream.WriteAsync(Encoding.ASCII.GetBytes(head), ct).ConfigureAwait(false);
-                await stream.WriteAsync(body, ct).ConfigureAwait(false);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(head), signInCt).ConfigureAwait(false);
+                await stream.WriteAsync(body, signInCt).ConfigureAwait(false);
                 return;
             }
 
             byte[] notFound = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            await stream.WriteAsync(notFound, ct).ConfigureAwait(false);
+            await stream.WriteAsync(notFound, signInCt).ConfigureAwait(false);
         }
         catch
         {
@@ -161,24 +186,24 @@ public sealed class QuadrumWebViewerServer : IDisposable
         return null;
     }
 
-    private async Task HandleWebSocketSessionAsync(WebSocket ws, IPAddress remoteAddress, CancellationToken hostCt)
+    private async Task HandleWebSocketSessionAsync(WebSocket ws, IPAddress remoteAddress, IDisposable signInSlot, CancellationToken signInCt, CancellationToken hostCt)
     {
         using var writeLock = new SemaphoreSlim(1, 1);
         using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
         var ct = sessionCts.Token;
 
-        async Task SendJsonAsync(ControlMessage msg)
+        async Task SendJsonAsync(ControlMessage msg, CancellationToken sendCt)
         {
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(msg, JsonOpts);
-            await writeLock.WaitAsync(ct).ConfigureAwait(false);
-            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, ct).ConfigureAwait(false); }
+            await writeLock.WaitAsync(sendCt).ConfigureAwait(false);
+            try { await ws.SendAsync(bytes, WebSocketMessageType.Text, true, sendCt).ConfigureAwait(false); }
             finally { writeLock.Release(); }
         }
 
         string nonce = QuadrumTlsIdentity.GenerateNonceHex();
-        await SendJsonAsync(new ControlMessage { Type = "challenge", HostName = _hostName, Nonce = nonce }).ConfigureAwait(false);
+        await SendJsonAsync(new ControlMessage { Type = "challenge", HostName = _hostName, Nonce = nonce }, signInCt).ConfigureAwait(false);
 
-        var authMsg = await ReadControlMessageAsync(ws, ct).ConfigureAwait(false);
+        var authMsg = await ReadControlMessageAsync(ws, signInCt).ConfigureAwait(false);
         if (authMsg == null || authMsg.Type != "auth") return;
 
         bool? pinOk = _pinLimiter.Check(
@@ -187,17 +212,18 @@ public sealed class QuadrumWebViewerServer : IDisposable
             () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, "web", authMsg.PinProof ?? ""));
         if (pinOk == null)
         {
-            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed PIN attempts." }).ConfigureAwait(false);
+            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed PIN attempts." }, signInCt).ConfigureAwait(false);
             return;
         }
 
         if (pinOk == false)
         {
-            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Incorrect access PIN." }).ConfigureAwait(false);
+            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Incorrect access PIN." }, signInCt).ConfigureAwait(false);
             return;
         }
 
-        await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = true, HostName = _hostName }).ConfigureAwait(false);
+        await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = true, HostName = _hostName }, signInCt).ConfigureAwait(false);
+        signInSlot.Dispose();
         OnStatus?.Invoke("Browser viewer connected");
 
         CancellationTokenSource? streamCts = null;
@@ -228,7 +254,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
                         {
                             Type = "window_list",
                             Windows = HostWindowCatalog.ListShareableWindows(),
-                        }).ConfigureAwait(false);
+                        }, ct).ConfigureAwait(false);
                         break;
 
                     case "start_stream":

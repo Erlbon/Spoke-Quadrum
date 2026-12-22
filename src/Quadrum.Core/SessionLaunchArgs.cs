@@ -75,7 +75,7 @@ public sealed class SessionLaunchOptions
     /// <summary>Optional RD Gateway configuration (card 2567A; never holds passwords).</summary>
     public GatewayOptions? Gateway { get; set; }
 
-    /// <summary>Optional LAN/Tailscale browser viewer HTTP+WebSocket port for host mode (0 = disabled, card 2912A).</summary>
+    /// <summary>Optional LAN/Tailscale browser viewer HTTPS+WebSocket port for host mode (0 = disabled, card 2912A).</summary>
     public int WebPort { get; set; }
 
     /// <summary>Optional config directory override (for Host/TrustedHostStore, card 2771B).</summary>
@@ -85,9 +85,6 @@ public sealed class SessionLaunchOptions
     public string ResolveConfigDir() => !string.IsNullOrWhiteSpace(ConfigDir)
         ? ConfigDir.Trim()
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Spoke-Quadrum");
-
-    /// <summary>Optional host access PIN for non-interactive/test host startup.</summary>
-    public string? HostPin { get; set; }
 
     /// <summary>Optional parent Roda PID so Quadrum can detect orphan/host metadata.</summary>
     public int ParentPid { get; set; }
@@ -268,9 +265,6 @@ public static class SessionLaunchParser
                     break;
                 case "--config-dir":
                     opts.ConfigDir = Next();
-                    break;
-                case "--pin":
-                    opts.HostPin = Next();
                     break;
                 case "--web-port":
                     if (!int.TryParse(Next(), out int webPort) || webPort < 1 || webPort > 65535)

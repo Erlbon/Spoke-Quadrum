@@ -291,14 +291,8 @@ public sealed class TerminalEngineSession : IDisposable
             }
         }
 
-        if (bracketed)
-        {
-            SendText("\u001b[200~" + normalized + "\u001b[201~");
-        }
-        else
-        {
-            SendText(normalized);
-        }
+        // Blanks control characters: an "end of paste" code in the text would run the rest as typed commands
+        SendBytes(TerminalPasteEncoder.Encode(normalized, bracketed));
     }
 
     public void SendBytes(ReadOnlySpan<byte> data)
