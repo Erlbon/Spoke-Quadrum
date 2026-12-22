@@ -41,6 +41,22 @@ public sealed class HostSecurityTests
     }
 
     [Fact]
+    public void SignInSlots_LimitOneAddressWithoutBlockingAnother()
+    {
+        var slots = new SignInSlots();
+        var stranger = IPAddress.Parse("192.0.2.1");
+        var taken = Enumerable.Range(0, 8).Select(_ => slots.TryTake(stranger)).ToList();
+        Assert.DoesNotContain(null, taken);
+        Assert.Null(slots.TryTake(stranger));
+        Assert.NotNull(slots.TryTake(IPAddress.Parse("192.0.2.2")));
+
+        taken[0]!.Dispose();
+        taken[0]!.Dispose();
+        Assert.NotNull(slots.TryTake(stranger));
+        Assert.Null(slots.TryTake(stranger));
+    }
+
+    [Fact]
     public void HostConfig_ReplacesOldSixDigitPinButKeepsAChosenOne()
     {
         var dir = Directory.CreateTempSubdirectory("quadrum-test-config-");

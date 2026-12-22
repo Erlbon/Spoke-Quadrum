@@ -1,6 +1,7 @@
 // Spoke-Quadrum. Licensed under the Apache License 2.0.
 // Tests for embedded SSH / WSL terminal launch parsing and Roda.TerminalCore integration.
 
+using System.IO;
 using Quadrum.Core;
 using Roda.TerminalCore;
 using RoyalTerminal.Avalonia.Rendering;
@@ -60,6 +61,19 @@ public sealed class TerminalIntegrationTests
             opts.WslDistro, opts.Username, opts.WorkingDirectory);
         Assert.Equal("wsl.exe", spec.Executable);
         Assert.Equal(new[] { "-d", "Ubuntu-24.04", "-u", "dev", "--cd", "/home/dev/work" }, spec.Arguments);
+    }
+
+    [Fact]
+    public async Task SendPaste_CannotBeEndedByThePastedText()
+    {
+        using var sent = new MemoryStream();
+        using var session = new TerminalEngineSession(columns: 60, rows: 12);
+        await session.StartStreamAsync(new System.IO.Pipelines.Pipe().Reader.AsStream(), sent, "Paste");
+        session.FeedOutputText("\u001b[?2004h");
+
+        session.SendPaste("a\u001b[201~\r\nb");
+
+        Assert.Equal("\u001b[200~a [201~\rb\u001b[201~", System.Text.Encoding.UTF8.GetString(sent.ToArray()));
     }
 
     [Fact]

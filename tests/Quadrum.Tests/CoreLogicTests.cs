@@ -161,11 +161,10 @@ public sealed class CoreLogicTests
         Assert.Equal(39481, q.Port);
         Assert.Equal(42u, q.RemoteWindowId);
 
-        var (hostMode, hostErr) = SessionLaunchParser.Parse(["--host-mode", "--pin", "654321"]);
+        var (hostMode, hostErr) = SessionLaunchParser.Parse(["--host-mode"]);
         Assert.Null(hostErr);
         Assert.NotNull(hostMode);
         Assert.Equal(QuadrumRunMode.Host, hostMode.RunMode);
-        Assert.Equal("654321", hostMode.HostPin);
         Assert.Equal(39481, hostMode.Port);
 
         var (svc, svcErr) = SessionLaunchParser.Parse(["--service"]);

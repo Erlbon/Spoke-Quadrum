@@ -35,9 +35,11 @@ public sealed class WebViewerServerTests
     [Fact]
     public async Task WebViewerServer_ServesSelfContainedHtmlAndStreamsH264OverWebSocket()
     {
+        using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
         using var server = new QuadrumWebViewerServer(
             IPAddress.Loopback,
             port: 0,
+            certificate,
             pin: "519283",
             hostName: "Web-Test",
             syntheticFrameGenerator: PaintFrame);
@@ -45,18 +47,26 @@ public sealed class WebViewerServerTests
         Assert.True(server.BoundPort > 0);
 
         // 1. GET / serves self-contained HTML with WebCodecs and zero external URLs
-        using (var http = new HttpClient())
+        using (var http = new HttpClient(new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, cert, _, _) => cert!.Thumbprint == certificate.Thumbprint }))
         {
-            string html = await http.GetStringAsync($"http://127.0.0.1:{server.BoundPort}/");
+            string html = await http.GetStringAsync($"https://127.0.0.1:{server.BoundPort}/");
             Assert.Contains("VideoDecoder", html);
             Assert.DoesNotContain("https://", html);
             Assert.DoesNotContain("http://", html);
         }
 
-        // 2. Wrong PIN over WebSocket is rejected
-        using (var ws = new ClientWebSocket())
+        // Another website open in the same browser cannot use the viewer
+        using (var ws = NewWebSocket())
         {
-            await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
+            ws.Options.SetRequestHeader("Origin", "https://elsewhere.example");
+            await Assert.ThrowsAsync<WebSocketException>(() =>
+                ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None));
+        }
+
+        // 2. Wrong PIN over WebSocket is rejected
+        using (var ws = NewWebSocket())
+        {
+            await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
             string challengeJson = await ReadTextAsync(ws);
             using var chDoc = JsonDocument.Parse(challengeJson);
             Assert.Equal("challenge", chDoc.RootElement.GetProperty("type").GetString());
@@ -68,9 +78,10 @@ public sealed class WebViewerServerTests
         }
 
         // 3. Valid HMAC PIN proof succeeds and receives binary H.264 video packets
-        using (var ws = new ClientWebSocket())
+        using (var ws = NewWebSocket())
         {
-            await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
+            ws.Options.SetRequestHeader("Origin", $"https://127.0.0.1:{server.BoundPort}");
+            await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
             string challengeJson = await ReadTextAsync(ws);
             using var chDoc = JsonDocument.Parse(challengeJson);
             string nonce = chDoc.RootElement.GetProperty("nonce").GetString()!;
@@ -92,6 +103,13 @@ public sealed class WebViewerServerTests
             Assert.Equal(240, pkt.Height);
             Assert.True(pkt.Data.Length > 0);
         }
+    }
+
+    private static ClientWebSocket NewWebSocket()
+    {
+        var ws = new ClientWebSocket();
+        ws.Options.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+        return ws;
     }
 
     private static Task SendTextAsync(ClientWebSocket ws, string text) =>

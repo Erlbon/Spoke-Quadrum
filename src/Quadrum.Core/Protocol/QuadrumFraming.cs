@@ -130,7 +130,7 @@ public static class QuadrumFraming
         return WriteFrameAsync(stream, writeLock, QuadrumFrameKind.Audio, buf, ct);
     }
 
-    public static async Task<(byte Kind, byte[] Payload)?> ReadFrameAsync(Stream stream, CancellationToken ct)
+    public static async Task<(byte Kind, byte[] Payload)?> ReadFrameAsync(Stream stream, CancellationToken ct, int maxPayloadBytes = MaxPayloadBytes)
     {
         byte[] header = new byte[5];
         if (!await ReadExactAsync(stream, header, ct).ConfigureAwait(false))
@@ -138,7 +138,7 @@ public static class QuadrumFraming
 
         byte kind = header[0];
         int len = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(1, 4));
-        if (len < 0 || len > MaxPayloadBytes)
+        if (len < 0 || len > maxPayloadBytes)
             throw new InvalidDataException($"Frame payload length out of range: {len}");
 
         byte[] payload = len == 0 ? [] : new byte[len];

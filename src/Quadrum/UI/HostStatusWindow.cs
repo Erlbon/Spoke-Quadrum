@@ -38,7 +38,7 @@ public sealed class HostStatusWindow : Window
             : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
         _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
-        _server = new QuadrumHostServer(IPAddress.Any, port, options.HostPin, options.ResolveConfigDir());
+        _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir());
         _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
         _server.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
@@ -72,7 +72,7 @@ public sealed class HostStatusWindow : Window
         // Opt-in LAN browser viewer (cards 2578A, 2912A: off by default unless --web-port is set or ticked)
         _webToggle = new CheckBox
         {
-            Content = $"Enable LAN browser viewer (HTTP port {_preferredWebPort})",
+            Content = $"Enable LAN browser viewer (HTTPS port {_preferredWebPort})",
             IsChecked = options.WebPort > 0,
             Margin = new Thickness(0, 6, 0, 4),
         };
@@ -95,10 +95,10 @@ public sealed class HostStatusWindow : Window
                 {
                     try
                     {
-                        _webServer = new QuadrumWebViewerServer(IPAddress.Any, _preferredWebPort, _server.Pin);
+                        _webServer = new QuadrumWebViewerServer(IPAddress.Any, _preferredWebPort, _server.Certificate, _server.Pin);
                         _webServer.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
                         _webServer.Start();
-                        _webUrlBox.Text = $"http://{primaryIp}:{_webServer.BoundPort}/";
+                        _webUrlBox.Text = $"https://{primaryIp}:{_webServer.BoundPort}/";
                         _webUrlBox.Visibility = Visibility.Visible;
                     }
                     catch (Exception ex)
