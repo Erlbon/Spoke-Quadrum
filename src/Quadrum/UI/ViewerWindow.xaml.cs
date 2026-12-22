@@ -603,8 +603,14 @@ public partial class ViewerWindow : Window
     {
         bool fit = _scaleMode == ViewerScaleMode.Fit;
         RemoteImage.Stretch = fit ? Stretch.Uniform : Stretch.None;
-        ScaleButton.Content = fit ? "Scale: Fit" : "Scale: 1:1";
+        SetBarIcon(ScaleButton, fit ? "IconScaleFit" : "IconScaleActual", fit ? "Scale: fit to window" : "Scale: actual size");
         _rdpHost?.SetScaleMode(_scaleMode);
+    }
+
+    private void SetBarIcon(Button button, string icon, string tip)
+    {
+        ((System.Windows.Shapes.Path)button.Content).Data = (Geometry)Resources[icon];
+        button.ToolTip = tip;
     }
 
     internal void SetFullScreen(bool enable)
@@ -633,7 +639,7 @@ public partial class ViewerWindow : Window
                 DisplayMonitors.CoverScreen(hwnd);
 
             TuckFullScreenChrome();
-            FullScreenButton.Content = "Windowed";
+            SetBarIcon(FullScreenButton, "IconWindowed", "Windowed");
         }
         else
         {
@@ -651,7 +657,7 @@ public partial class ViewerWindow : Window
             }
             ChromeHost.Visibility = Visibility.Visible;
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
-            FullScreenButton.Content = "Full screen";
+            SetBarIcon(FullScreenButton, "IconFullScreen", "Full screen");
             UpdateFullScreenKeyCapture();
         }
     }
@@ -851,7 +857,7 @@ public partial class ViewerWindow : Window
         if (_quadrumClient == null) return;
         bool nextMuted = !_quadrumClient.IsAudioMuted;
         _quadrumClient.SetAudioMuted(nextMuted);
-        AudioButton.Content = nextMuted ? "Audio: Muted" : "Audio: On";
+        SetBarIcon(AudioButton, nextMuted ? "IconSoundMuted" : "IconSoundOn", nextMuted ? "Sound: muted" : "Sound: on");
     }
 
     private void SendKeysButton_Click(object sender, RoutedEventArgs e)
