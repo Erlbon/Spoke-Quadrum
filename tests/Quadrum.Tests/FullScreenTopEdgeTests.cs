@@ -23,9 +23,11 @@ public class FullScreenTopEdgeTests
         var window = new ViewerWindow(new SessionLaunchOptions { Protocol = "rdp", Host = "test.invalid" });
         new WindowInteropHelper(window).EnsureHandle();
 
-        window.ToggleWindowFromRemote();
+        window.ToggleWindowFromRemote(inUse: false);
+        Assert.NotEqual(ResizeMode.NoResize, window.ResizeMode);   // the user is elsewhere: nothing moves
+        window.ToggleWindowFromRemote(inUse: true);
         Assert.Equal((WindowState.Normal, ResizeMode.NoResize), (window.WindowState, window.ResizeMode));   // full screen
-        window.ToggleWindowFromRemote();
+        window.ToggleWindowFromRemote(inUse: true);
         Assert.Equal(WindowState.Minimized, window.WindowState);
         window.Close();
     });

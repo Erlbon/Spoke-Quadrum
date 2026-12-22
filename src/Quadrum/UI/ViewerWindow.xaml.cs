@@ -266,7 +266,7 @@ public partial class ViewerWindow : Window
 
         host.WindowToggleRequested += () => Dispatcher.BeginInvoke(() =>
         {
-            if (ReferenceEquals(_rdpHost, host)) ToggleWindowFromRemote();
+            if (ReferenceEquals(_rdpHost, host)) ToggleWindowFromRemote(IsActive);
         });
 
         host.Disconnected += (message, exitCode, reason) => Dispatcher.BeginInvoke(() =>
@@ -657,8 +657,10 @@ public partial class ViewerWindow : Window
     }
 
     /// <summary>The window button on Roda's bar in the session: full screen is put away, a window fills the screen.</summary>
-    internal void ToggleWindowFromRemote()
+    internal void ToggleWindowFromRemote(bool inUse)
     {
+        // any program in the session can send this: obey only while the user is in this window
+        if (!inUse) return;
         if (_isFullScreen)
             WindowState = WindowState.Minimized;
         else
