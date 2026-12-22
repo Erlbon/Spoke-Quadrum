@@ -346,8 +346,10 @@ public sealed class CoreLogicTests
         Assert.Equal(retry, RdpDisconnect.IsNetworkDrop(reason));
 
     [Theory]
-    [InlineData(3, 12, "Signed out of PC.", true)]                      // the user signed out over there
-    [InlineData(3, 0, "Remote Desktop disconnected (code 3).", false)] // the server cut the session
-    public void RdpSignOutIsANormalEnd(int reason, int extended, string message, bool normal) =>
-        Assert.Equal((message, normal), RdpDisconnect.Describe(reason, extended, userClosed: false, "PC"));
+    [InlineData(12, true)]  // the user signed out over there
+    [InlineData(2, true)]   // a program there signed the session out
+    [InlineData(0, false)]  // no more said: the server cut the session
+    [InlineData(5, false)]  // someone else connected
+    public void RdpSignOutIsToldApartFromACut(int extended, bool signOut) =>
+        Assert.Equal(signOut, RdpDisconnect.IsSignOut(extended));
 }

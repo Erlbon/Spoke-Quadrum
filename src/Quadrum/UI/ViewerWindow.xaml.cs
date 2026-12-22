@@ -276,6 +276,14 @@ public partial class ViewerWindow : Window
             if (ReferenceEquals(_rdpHost, host)) ToggleWindowFromRemote(IsActive);
         });
 
+        // Signing out over there ends the session and the window, as in Windows' own client
+        host.SignedOut += () => Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(_rdpHost, host)) return;
+            ExitCode = QuadrumExitCodes.NormalClose;
+            Close();
+        });
+
         host.Disconnected += (message, exitCode, reason) => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_rdpHost, host)) return;
