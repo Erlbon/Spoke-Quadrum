@@ -59,7 +59,7 @@ public sealed class VncRenderTarget : IRenderTarget, IDisposable
     {
         int w = Math.Max(1, size.Width);
         int h = Math.Max(1, size.Height);
-        int needed = w * h * 4;
+        int needed = checked(w * h * 4); // the server picks the size: an overflow must drop the connection, not shrink the buffer
 
         Monitor.Enter(_lock);
         try

@@ -1,6 +1,5 @@
 using System.IO;
 using System.Security.AccessControl;
-using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -39,41 +38,32 @@ public static class QuadrumServiceConstants
     public static string HostConfigPath => Path.Combine(ProgramDataDir, "host-config.json");
     public static string SupervisorLogPath => Path.Combine(ProgramDataLogDir, "service.log");
 
+    /// <summary>
+    /// Creates the data folder for SYSTEM and administrators only. A folder that anyone else owns or put something in
+    /// is set aside under another name, because its PIN and key may be known to them.
+    /// </summary>
     public static void EnsureProgramDataDirectories()
     {
-        Directory.CreateDirectory(ProgramDataDir);
-        Directory.CreateDirectory(ProgramDataLogDir);
+        var dir = new DirectoryInfo(ProgramDataDir);
+        if (dir.Exists && !IsProgramDataPrivate())
+            Directory.Move(dir.FullName, $"{dir.FullName}.untrusted-{DateTime.UtcNow:yyyyMMddHHmmssfff}");
 
-        try
-        {
-            var dirInfo = new DirectoryInfo(ProgramDataDir);
-            var sec = dirInfo.GetAccessControl();
-            sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            sec.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-                FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            sec.AddAccessRule(new FileSystemAccessRule(
-                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-                FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None,
-                AccessControlType.Allow));
-            dirInfo.SetAccessControl(sec);
-        }
-        catch
-        {
-            // Keep existing ACL when running without admin privilege.
-        }
+        var security = new DirectorySecurity();
+        security.SetSecurityDescriptorSddlForm("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", AccessControlSections.Owner | AccessControlSections.Access);
+        security.CreateDirectory(ProgramDataDir);
+        if (!IsProgramDataPrivate())
+            throw new InvalidOperationException("another user created the folder at the same moment.");
+        Directory.CreateDirectory(ProgramDataLogDir);
     }
+
+    private static bool IsProgramDataPrivate() => ServiceFolderSecurity.IsPrivateTo(
+        new DirectoryInfo(ProgramDataDir), ServiceFolderSecurity.System, ServiceFolderSecurity.Administrators);
 
     public static void AppendLog(string message)
     {
         try
         {
-            Directory.CreateDirectory(ProgramDataLogDir);
+            if (!IsProgramDataPrivate()) return;
             string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [SVC] {message}{Environment.NewLine}";
             File.AppendAllText(SupervisorLogPath, line, Encoding.UTF8);
         }
@@ -113,9 +103,10 @@ public static class QuadrumHostConfigStore
         }
 
         bool dirty = false;
-        if (string.IsNullOrWhiteSpace(cfg.HostPin))
+        bool isOldSixDigitPin = cfg.HostPin?.Length == 6 && cfg.HostPin.All(char.IsAsciiDigit);
+        if (string.IsNullOrWhiteSpace(cfg.HostPin) || isOldSixDigitPin)
         {
-            cfg.HostPin = QuadrumTlsIdentity.GeneratePin(6);
+            cfg.HostPin = QuadrumTlsIdentity.GeneratePin();
             dirty = true;
         }
         if (cfg.HostPort is < 1 or > 65535)

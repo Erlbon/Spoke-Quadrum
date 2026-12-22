@@ -357,7 +357,7 @@ public partial class ViewerWindow : Window
             }),
         };
 
-        var trustStore = new TrustedHostStore(_options.ConfigDir);
+        var trustStore = new TrustedHostStore(_options.ResolveConfigDir());
         _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
         _quadrumClient.Disconnected += reason => Dispatcher.BeginInvoke(() =>
         {
