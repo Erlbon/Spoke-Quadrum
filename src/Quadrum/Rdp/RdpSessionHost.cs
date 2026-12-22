@@ -21,6 +21,7 @@ public sealed class RdpSessionHost : IDisposable
     private bool _connected;
     private bool _userClosed;
     private bool _disposed;
+    private bool _switchingKeyCapture;
 
     public UIElement Element => _host;
 
@@ -176,8 +177,8 @@ public sealed class RdpSessionHost : IDisposable
             AutoReconnecting?.Invoke(e.attemptCount);
         };
 
-        _rdp.OnRequestGoFullScreen += (_, _) => FullScreenRequested?.Invoke(true);
-        _rdp.OnRequestLeaveFullScreen += (_, _) => FullScreenRequested?.Invoke(false);
+        _rdp.OnRequestGoFullScreen += (_, _) => { if (!_switchingKeyCapture) FullScreenRequested?.Invoke(true); };
+        _rdp.OnRequestLeaveFullScreen += (_, _) => { if (!_switchingKeyCapture) FullScreenRequested?.Invoke(false); };
 
         _rdp.OnDisconnected += (_, e) =>
         {
@@ -247,11 +248,14 @@ public sealed class RdpSessionHost : IDisposable
         if (_disposed) return;
         try
         {
+            // the control answers this with a request to go or leave full screen: our own echo, not the user's
+            _switchingKeyCapture = true;
             _rdp.FullScreen = fullScreen;
         }
         catch
         {
         }
+        finally { _switchingKeyCapture = false; }
     }
 
     public void TryUpdateDisplay(uint widthPx, uint heightPx, uint desktopScalePercent = 100)

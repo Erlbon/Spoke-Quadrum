@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Quadrum.Core;
+using Quadrum.Rdp;
 using Quadrum.UI;
 using Xunit;
 
@@ -14,12 +15,33 @@ public class FullScreenTopEdgeTests
     private const int HTCLIENT = 1, HTTOP = 12;
 
     [Fact]
-    public void FullScreen_PointerAtTheTopEdgeReachesTheBarTrigger()
+    public void FullScreen_PointerAtTheTopEdgeReachesTheBarTrigger() => OnWindowThread(CheckTopEdge);
+
+    // Seen on a live window: the control answers our own key-capture switch with "leave full screen"
+    [Fact]
+    public void KeyCaptureSwitch_DoesNotAskTheWindowToLeaveFullScreen() => OnWindowThread(() =>
+    {
+        var host = new RdpSessionHost(new SessionLaunchOptions { Protocol = "rdp", Host = "10.255.255.1", Username = "nobody" });
+        var window = new Window { Content = host.Element, Width = 640, Height = 480, ShowInTaskbar = false, Left = -20000 };
+        window.Show();
+        host.Connect(640, 480);
+        var asked = new List<bool>();
+        host.FullScreenRequested += asked.Add;
+
+        host.SetFullScreenKeyboardCapture(true);
+        host.SetFullScreenKeyboardCapture(false);
+
+        Assert.Empty(asked);
+        window.Close();
+        host.Dispose();
+    });
+
+    private static void OnWindowThread(Action check)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckTopEdge(); }
+            try { check(); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
