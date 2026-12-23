@@ -98,4 +98,51 @@ public sealed class NativeMediaLoopbackTests
             QuadrumMediaNative.openuu_encoder_destroy(encoder);
         }
     }
+
+    /// <summary>The picture kept from before a size change must not be read with the new size.</summary>
+    [Fact]
+    public unsafe void Decoder_FollowsAStreamThatChangesSize()
+    {
+        Assert.Equal(0, QuadrumMediaNative.openuu_media_startup());
+        IntPtr decoder = QuadrumMediaNative.openuu_decoder_create(EncodedVideoPacket.CodecH264);
+        try
+        {
+            ulong timeUs = 0;
+            foreach (var (w, h) in new[] { (320, 240), (1280, 720), (320, 240) })
+            {
+                IntPtr encoder = QuadrumMediaNative.openuu_encoder_create(w, h, 30, 1_500_000, EncodedVideoPacket.CodecH264, out _, out _);
+                try
+                {
+                    byte[] picture = new byte[w * h * 4];
+                    byte[] packet = new byte[512 * 1024];
+                    byte[] decoded = new byte[1280 * 720 * 4];
+                    bool sawSize = false;
+                    for (int f = 0; f < 12; f++)
+                    {
+                        Array.Fill(picture, (byte)(40 + f * 10));
+                        fixed (byte* pPicture = picture)
+                        fixed (byte* pPacket = packet)
+                        fixed (byte* pDecoded = decoded)
+                        {
+                            int length = QuadrumMediaNative.openuu_encoder_encode_bgra(
+                                encoder, pPicture, w * 4, timeUs += 33_333, pPacket, packet.Length, out _);
+                            if (length <= 0) continue;
+                            int rc = QuadrumMediaNative.openuu_decoder_decode_annexb(
+                                decoder, pPacket, length, timeUs, pDecoded, 0, decoded.Length, out int dw, out int dh);
+                            sawSize |= rc == 1 && dw == w && dh == h;
+                        }
+                    }
+                    Assert.True(sawSize, $"No {w}x{h} picture came out.");
+                }
+                finally
+                {
+                    QuadrumMediaNative.openuu_encoder_destroy(encoder);
+                }
+            }
+        }
+        finally
+        {
+            QuadrumMediaNative.openuu_decoder_destroy(decoder);
+        }
+    }
 }

@@ -278,13 +278,14 @@ public sealed class QuadrumWebViewerServer : IDisposable
                     case "text":
                     case "resize":
                     case "shortcut":
-                        _input.Enqueue(msg);
+                        _input.Enqueue(ws, msg);
                         break;
                 }
             }
         }
         finally
         {
+            _input.EndSession(ws);
             StopStream();
         }
     }

@@ -71,7 +71,8 @@ public sealed class HostInputInjector : IDisposable
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
-    private readonly BlockingCollection<ControlMessage> _queue = new(1024);
+    private readonly BlockingCollection<(object Session, ControlMessage? Message)> _queue = new(1024); // no message: the session ended
+    private readonly HeldInputs _held = new();
     private readonly Thread _worker;
     private volatile bool _disposed;
     private long _lastDesktopSyncMs;
@@ -84,19 +85,59 @@ public sealed class HostInputInjector : IDisposable
         _worker.Start();
     }
 
-    public void Enqueue(ControlMessage msg)
+    public void Enqueue(object session, ControlMessage msg)
     {
         if (_disposed) return;
-        _queue.TryAdd(msg);
+        _queue.TryAdd((session, msg));
+    }
+
+    /// <summary>Lets go of the keys and mouse buttons the session still holds down.</summary>
+    public void EndSession(object session)
+    {
+        try { _queue.Add((session, null)); }
+        catch (InvalidOperationException) { } // disposed: the worker lets go of everything
     }
 
     private void WorkerLoop()
     {
-        foreach (var msg in _queue.GetConsumingEnumerable())
+        foreach (var (session, msg) in _queue.GetConsumingEnumerable())
         {
             if (_disposed) break;
-            try { Handle(msg); }
+            try
+            {
+                if (msg == null)
+                {
+                    Release(_held.TakeAll(session));
+                    continue;
+                }
+                _held.Track(session, msg);
+                Handle(msg);
+            }
             catch { }
+        }
+        Release(_held.TakeAll());
+    }
+
+    private void Release(params ushort[] keys)
+    {
+        if (keys.Length == 0) return;
+        SyncInputDesktop(force: true);
+        foreach (ushort key in keys)
+        {
+            uint buttonUp = key switch
+            {
+                HeldInputs.LeftButton => MOUSEEVENTF_LEFTUP,
+                HeldInputs.RightButton => MOUSEEVENTF_RIGHTUP,
+                HeldInputs.MiddleButton => MOUSEEVENTF_MIDDLEUP,
+                _ => 0,
+            };
+            if (buttonUp == 0)
+            {
+                SendVk(key, false);
+                continue;
+            }
+            var inp = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = buttonUp } } };
+            SendInput(1, [inp], Marshal.SizeOf<INPUT>());
         }
     }
 
@@ -115,7 +156,11 @@ public sealed class HostInputInjector : IDisposable
         SyncInputDesktop(highPriority);
 
         IntPtr hwnd = msg.WindowId != 0 ? new IntPtr(unchecked((int)msg.WindowId)) : IntPtr.Zero;
-        if (hwnd != IntPtr.Zero && !IsWindow(hwnd)) return;
+        if (hwnd != IntPtr.Zero && !IsWindow(hwnd))
+        {
+            if (HeldInputs.KeyOf(msg) is not 0 and var key && !HeldInputs.IsPress(msg)) Release(key); // Alt+F4 closes the window before its keys come up
+            return;
+        }
 
         switch (msg.Type)
         {
@@ -243,5 +288,6 @@ public sealed class HostInputInjector : IDisposable
         if (_disposed) return;
         _disposed = true;
         _queue.CompleteAdding();
+        _worker.Join(1000); // the process may end right after this
     }
 }

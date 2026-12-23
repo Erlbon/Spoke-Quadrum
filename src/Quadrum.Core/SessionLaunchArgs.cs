@@ -86,6 +86,10 @@ public sealed class SessionLaunchOptions
         ? ConfigDir.Trim()
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Spoke-Quadrum");
 
+    /// <summary>Names the events the service and its session host signal each other with.</summary>
+    [JsonIgnore]
+    public string ServiceEventId { get; set; } = "";
+
     /// <summary>Optional parent Roda PID so Quadrum can detect orphan/host metadata.</summary>
     public int ParentPid { get; set; }
 
@@ -195,6 +199,9 @@ public static class SessionLaunchParser
                     break;
                 case "--service-host":
                     opts.RunMode = QuadrumRunMode.ServiceHost;
+                    break;
+                case "--service-events":
+                    opts.ServiceEventId = Next() ?? "";
                     break;
                 case "--install-service":
                     opts.RunMode = QuadrumRunMode.InstallService;

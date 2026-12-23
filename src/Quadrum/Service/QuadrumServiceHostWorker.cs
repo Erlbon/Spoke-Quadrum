@@ -21,16 +21,13 @@ public static class QuadrumServiceHostWorker
         var cfg = QuadrumHostConfigStore.LoadOrCreate(Path.Combine(cfgDir, "host-config.json"));
         int port = options.Port is >= 1 and <= 65535 ? options.Port : cfg.HostPort;
 
-        using var stopEvent = QuadrumWindowsService.CreateSystemAdminAutoResetEvent(QuadrumServiceConstants.HostStopEventName)
-                              ?? new EventWaitHandle(false, EventResetMode.AutoReset);
-
         using var host = new QuadrumHostServer(IPAddress.Any, port, cfg.HostPin, cfgDir)
         {
             OnRequestSas = () =>
             {
                 try
                 {
-                    using var sasEv = EventWaitHandle.OpenExisting(QuadrumServiceConstants.TriggerSasEventName);
+                    using var sasEv = EventWaitHandle.OpenExisting(QuadrumServiceConstants.TriggerSasEventName(options.ServiceEventId));
                     sasEv.Set();
                 }
                 catch
@@ -42,6 +39,7 @@ public static class QuadrumServiceHostWorker
 
         try
         {
+            using var stopEvent = EventWaitHandle.OpenExisting(QuadrumServiceConstants.HostStopEventName(options.ServiceEventId));
             host.Start();
             QuadrumServiceConstants.AppendLog(
                 $"Service host started on TCP {host.BoundPort}; TLS SHA-256={host.CertFingerprint}");

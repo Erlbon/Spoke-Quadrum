@@ -1,9 +1,13 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Windows.Threading;
+using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using Quadrum.Core.Protocol;
 using Quadrum.Host;
 using Quadrum.Service;
 using Quadrum.Vnc;
@@ -70,6 +74,61 @@ public sealed class HostSecurityTests
 
             QuadrumHostConfigStore.Save(path, new QuadrumHostConfig { HostPin = "my own pin" });
             Assert.Equal("my own pin", QuadrumHostConfigStore.LoadOrCreate(path).HostPin);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HeldInputs_ReturnsOnlyWhatTheEndedSessionStillHolds()
+    {
+        static ControlMessage Key(ushort key, bool down) => new() { Type = "key", VirtualKey = key, IsDown = down };
+        static ControlMessage Mouse(string action, int button) => new() { Type = "mouse", MouseAction = action, Button = button };
+        object first = new(), second = new();
+        var held = new HeldInputs();
+
+        held.Track(first, Key(0x11, true));
+        held.Track(first, Key(0x43, true));
+        held.Track(first, Key(0x43, false));
+        held.Track(first, Mouse("down", 1));
+        held.Track(first, Mouse("move", 0));
+        held.Track(second, Key(0x10, true));
+
+        Assert.Equal([(ushort)0x11, HeldInputs.RightButton], held.TakeAll(first).Order().Reverse());
+        Assert.Empty(held.TakeAll(first));
+        Assert.Equal([(ushort)0x10], held.TakeAll());
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegLoadAppKeyW(string file, out SafeRegistryHandle key, int access, int options, int reserved);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(2)]
+    public void SasPolicy_IsPutBackUnlessSomeoneChangedIt(int? before)
+    {
+        const string name = "SoftwareSASGeneration";
+        var dir = Directory.CreateTempSubdirectory("quadrum-test-sas-");
+        try
+        {
+            // A registry of its own in a file, so this PC's policy is not touched
+            Assert.Equal(0, RegLoadAppKeyW(Path.Combine(dir.FullName, "hive"), out var handle, 0xF003F, 1, 0));
+            using var key = RegistryKey.FromHandle(handle);
+            string record = Path.Combine(dir.FullName, "before.txt");
+            if (before != null) key.SetValue(name, before.Value);
+
+            QuadrumServiceManager.EnableSasPolicy(key, record);
+            QuadrumServiceManager.EnableSasPolicy(key, record); // every service start does this
+            Assert.Equal((before ?? 0) | 1, key.GetValue(name));
+            QuadrumServiceManager.RestoreSasPolicy(key, record);
+            Assert.Equal(before, key.GetValue(name));
+
+            QuadrumServiceManager.EnableSasPolicy(key, record);
+            key.SetValue(name, 0);
+            QuadrumServiceManager.RestoreSasPolicy(key, record);
+            Assert.Equal(0, key.GetValue(name));
         }
         finally
         {
