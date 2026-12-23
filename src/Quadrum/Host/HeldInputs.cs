@@ -5,7 +5,7 @@ namespace Quadrum.Host;
 /// <summary>Remembers which keys and mouse buttons each session holds down, so they can be let go when it ends.</summary>
 public sealed class HeldInputs
 {
-    public const ushort LeftButton = 0x01, RightButton = 0x02, MiddleButton = 0x04;
+    public const ushort LeftButton = 0x01, RightButton = 0x02, MiddleButton = 0x04, BackButton = 0x05, ForwardButton = 0x06;
 
     private readonly HashSet<(object Session, ushort Key)> _held = [];
 
@@ -13,7 +13,15 @@ public sealed class HeldInputs
     public static ushort KeyOf(ControlMessage msg) => msg switch
     {
         { Type: "key" } => msg.VirtualKey,
-        { Type: "mouse", MouseAction: "down" or "up" } => msg.Button switch { 1 => RightButton, 2 => MiddleButton, _ => LeftButton },
+        { Type: "mouse", MouseAction: "down" or "up" } => msg.Button switch
+        {
+            0 => LeftButton,
+            1 => RightButton,
+            2 => MiddleButton,
+            3 => BackButton,
+            4 => ForwardButton,
+            _ => 0,
+        },
         _ => 0,
     };
 
