@@ -328,7 +328,7 @@ public static class QuadrumServiceManager
                 if (QueryServiceStatus(svc, out var st) && st.dwCurrentState != SERVICE_STOPPED)
                 {
                     ControlService(svc, SERVICE_CONTROL_STOP, out _);
-                    WaitForState(svc, SERVICE_STOPPED, 7000);
+                    if (!WaitForState(svc, SERVICE_STOPPED, 7000)) { errorMessage = "Timed out waiting for QuadrumService to stop."; return false; }
                 }
                 if (!DeleteService(svc)) { errorMessage = FormatWin32Error("DeleteService", Marshal.GetLastWin32Error()); return false; }
                 return true;
@@ -338,20 +338,61 @@ public static class QuadrumServiceManager
         finally { CloseServiceHandle(scm); }
     }
 
+    private const string SasPolicyKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    private const string SasPolicyValue = "SoftwareSASGeneration";
+
     public static void EnsureSoftwareSasPolicyEnabled()
     {
         try
         {
-            const string keyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
-            using var key = Registry.LocalMachine.CreateSubKey(keyPath, writable: true);
-            if (key == null) return;
-            int current = key.GetValue("SoftwareSASGeneration") is int existing ? existing : 0;
-            int desired = current | 1;
-            if (desired != current || key.GetValue("SoftwareSASGeneration") == null)
-                key.SetValue("SoftwareSASGeneration", desired, RegistryValueKind.DWord);
+            if (!QuadrumServiceConstants.IsProgramDataPrivate()) return;
+            using var key = Registry.LocalMachine.CreateSubKey(SasPolicyKey, writable: true);
+            EnableSasPolicy(key, QuadrumServiceConstants.PreviousSasPolicyPath);
         }
         catch
         {
+        }
+    }
+
+    /// <summary>Lets services send Ctrl+Alt+Del, and first writes down what the policy was (empty when it was not set).</summary>
+    internal static void EnableSasPolicy(RegistryKey key, string previousPath)
+    {
+        int? current = key.GetValue(SasPolicyValue) as int?;
+        int desired = (current ?? 0) | 1;
+        if (desired == current) return;
+        File.WriteAllText(previousPath, current?.ToString() ?? "");
+        key.SetValue(SasPolicyValue, desired, RegistryValueKind.DWord);
+    }
+
+    /// <summary>Puts the policy back, unless Quadrum never changed it or someone has changed it since.</summary>
+    internal static void RestoreSasPolicy(RegistryKey key, string previousPath)
+    {
+        if (!File.Exists(previousPath)) return;
+        int? previous = int.TryParse(File.ReadAllText(previousPath), out int value) ? value : null;
+        if (key.GetValue(SasPolicyValue) as int? != ((previous ?? 0) | 1)) return;
+        if (previous == null) key.DeleteValue(SasPolicyValue);
+        else key.SetValue(SasPolicyValue, previous.Value, RegistryValueKind.DWord);
+    }
+
+    /// <summary>Puts the policy back and deletes the PIN, certificate and logs.</summary>
+    private static bool RemoveServiceTraces(out string? errorMessage)
+    {
+        errorMessage = null;
+        if (!Directory.Exists(QuadrumServiceConstants.ProgramDataDir)) return true;
+        try
+        {
+            // Someone else could have changed what is in there, or put in a link that leads the deletion elsewhere.
+            if (!QuadrumServiceConstants.IsProgramDataPrivate())
+                throw new InvalidOperationException("other users can change the folder. Delete it yourself.");
+            using (var key = Registry.LocalMachine.CreateSubKey(SasPolicyKey, writable: true))
+                RestoreSasPolicy(key, QuadrumServiceConstants.PreviousSasPolicyPath);
+            Directory.Delete(QuadrumServiceConstants.ProgramDataDir, recursive: true);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"The service is removed, but not {QuadrumServiceConstants.ProgramDataDir}: {ex.Message}";
+            return false;
         }
     }
 
@@ -365,8 +406,12 @@ public static class QuadrumServiceManager
 
     public static int RunCliUninstall()
     {
-        bool ok = UninstallService(out string? err);
-        QuadrumServiceConstants.AppendLog(ok ? "CLI --uninstall-service succeeded." : $"CLI --uninstall-service failed: {err}");
+        bool ok = UninstallService(out string? err) && RemoveServiceTraces(out err);
+        if (!ok)
+        {
+            QuadrumServiceConstants.AppendLog($"CLI --uninstall-service failed: {err}");
+            Console.Error.WriteLine(err);
+        }
         return ok ? 0 : 1;
     }
 

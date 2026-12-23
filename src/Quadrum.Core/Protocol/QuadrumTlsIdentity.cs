@@ -5,7 +5,7 @@ using System.Text;
 namespace Quadrum.Core.Protocol;
 
 /// <summary>
-/// Manages the host's self-signed X.509 TLS 1.3 certificate and constant-time HMAC-SHA256 PIN challenge/response.
+/// Manages the host's self-signed X.509 TLS certificate and constant-time HMAC-SHA256 PIN challenge/response.
 /// Zero third-party servers or phone-home (card 2912A).
 /// </summary>
 public static class QuadrumTlsIdentity

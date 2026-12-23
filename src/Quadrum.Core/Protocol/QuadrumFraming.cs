@@ -61,7 +61,7 @@ public readonly struct EncodedAudioPacket
 }
 
 /// <summary>
-/// Length-prefixed binary framing over TLS 1.3 for Quadrum LAN/Tailscale sessions (card 2912A).
+/// Length-prefixed binary framing over TLS for Quadrum LAN/Tailscale sessions (card 2912A).
 /// Frame layout: [u8 kind][u32 BE payloadLength][payload].
 /// </summary>
 public static class QuadrumFraming

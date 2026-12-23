@@ -186,7 +186,9 @@ public static class QuadrumWindowsService
     private static QuadrumServiceManager.SERVICE_STATUS _serviceStatus;
     private static ManualResetEventSlim? _stopSignal;
     private static AutoResetEvent? _sessionWakeSignal;
+    private static readonly string EventId = Guid.NewGuid().ToString("N");
     private static EventWaitHandle? _sasTriggerEvent;
+    private static EventWaitHandle? _hostStopEvent;
     private static readonly object ChildLock = new();
     private static IntPtr _childProcessHandle = IntPtr.Zero;
     private static uint _childProcessId;
@@ -250,7 +252,8 @@ public static class QuadrumWindowsService
         TryEnablePrivilege("SeAssignPrimaryTokenPrivilege");
         TryEnablePrivilege("SeIncreaseQuotaPrivilege");
 
-        Thread? sasThread = StartSasListenerThread();
+        _hostStopEvent = CreateSystemAdminAutoResetEvent(QuadrumServiceConstants.HostStopEventName(EventId));
+        Thread sasThread = StartSasListenerThread();
 
         ReportState(QuadrumServiceManager.SERVICE_RUNNING, SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_SESSIONCHANGE);
         QuadrumServiceConstants.AppendLog("QuadrumService entered RUNNING state.");
@@ -269,9 +272,10 @@ public static class QuadrumWindowsService
             StopCurrentChildHost();
 
             try { _sasTriggerEvent?.Set(); } catch { }
-            try { sasThread?.Join(1000); } catch { }
+            try { sasThread.Join(1000); } catch { }
             try { _sasTriggerEvent?.Dispose(); } catch { }
             _sasTriggerEvent = null;
+            _hostStopEvent.Dispose();
 
             try { _sessionWakeSignal?.Dispose(); } catch { }
             try { _stopSignal?.Dispose(); } catch { }
@@ -320,10 +324,9 @@ public static class QuadrumWindowsService
         SetServiceStatus(_statusHandle, ref _serviceStatus);
     }
 
-    private static Thread? StartSasListenerThread()
+    private static Thread StartSasListenerThread()
     {
-        _sasTriggerEvent = CreateSystemAdminAutoResetEvent(QuadrumServiceConstants.TriggerSasEventName);
-        if (_sasTriggerEvent == null) return null;
+        _sasTriggerEvent = CreateSystemAdminAutoResetEvent(QuadrumServiceConstants.TriggerSasEventName(EventId));
 
         var thread = new Thread(() =>
         {
@@ -513,14 +516,7 @@ public static class QuadrumWindowsService
 
         if (handleToWait == IntPtr.Zero) return;
 
-        try
-        {
-            using var stopEv = EventWaitHandle.OpenExisting(QuadrumServiceConstants.HostStopEventName);
-            stopEv.Set();
-        }
-        catch
-        {
-        }
+        _hostStopEvent!.Set();
 
         if (WaitForSingleObject(handleToWait, 3000) != WAIT_OBJECT_0)
         {
@@ -588,7 +584,8 @@ public static class QuadrumWindowsService
                 wShowWindow = SW_HIDE,
             };
 
-            var cmdLine = new StringBuilder($"\"{exePath}\" --service-host --config-dir \"{cfgDir}\"");
+            var cmdLine = new StringBuilder($"\"{exePath}\" --service-host --service-events {EventId} --config-dir \"{cfgDir}\"");
+            _hostStopEvent!.Reset(); // the previous host may have ended without taking the signal
 
             if (!CreateProcessAsUserW(
                     hDupToken, exePath, cmdLine, IntPtr.Zero, IntPtr.Zero,
@@ -640,25 +637,17 @@ public static class QuadrumWindowsService
         }
     }
 
-    internal static EventWaitHandle? CreateSystemAdminAutoResetEvent(string name)
+    private static EventWaitHandle CreateSystemAdminAutoResetEvent(string name)
     {
-        try
-        {
-            var sec = new EventWaitHandleSecurity();
-            sec.AddAccessRule(new EventWaitHandleAccessRule(
-                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
-                EventWaitHandleRights.FullControl,
-                AccessControlType.Allow));
-            sec.AddAccessRule(new EventWaitHandleAccessRule(
-                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
-                EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize,
-                AccessControlType.Allow));
-            return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out _, sec);
-        }
-        catch
-        {
-            try { return new EventWaitHandle(false, EventResetMode.AutoReset, name); }
-            catch { return null; }
-        }
+        var sec = new EventWaitHandleSecurity();
+        sec.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            EventWaitHandleRights.FullControl,
+            AccessControlType.Allow));
+        sec.AddAccessRule(new EventWaitHandleAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+            EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize,
+            AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out _, sec);
     }
 }

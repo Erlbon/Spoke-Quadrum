@@ -20,8 +20,9 @@ public static class QuadrumServiceConstants
     public const string ServiceDescription =
         "Provides LAN/Tailscale remote desktop and single-app streaming, lock screen unlock (Winlogon), and UAC secure desktop control for Spoke-Quadrum.";
 
-    public const string HostStopEventName = @"Global\Quadrum.ServiceHost.Stop.v1";
-    public const string TriggerSasEventName = @"Global\Quadrum.Service.TriggerSAS.v1";
+    // The id is new each time the service starts: another user could create an event with a known name first and control it.
+    public static string HostStopEventName(string id) => $@"Global\Quadrum.ServiceHost.Stop.{id}";
+    public static string TriggerSasEventName(string id) => $@"Global\Quadrum.Service.TriggerSAS.{id}";
 
     public static string ProgramDataDir
     {
@@ -36,6 +37,7 @@ public static class QuadrumServiceConstants
 
     public static string ProgramDataLogDir => Path.Combine(ProgramDataDir, "Logs");
     public static string HostConfigPath => Path.Combine(ProgramDataDir, "host-config.json");
+    public static string PreviousSasPolicyPath => Path.Combine(ProgramDataDir, "sas-policy-before.txt");
     public static string SupervisorLogPath => Path.Combine(ProgramDataLogDir, "service.log");
 
     /// <summary>
@@ -56,7 +58,7 @@ public static class QuadrumServiceConstants
         Directory.CreateDirectory(ProgramDataLogDir);
     }
 
-    private static bool IsProgramDataPrivate() => ServiceFolderSecurity.IsPrivateTo(
+    internal static bool IsProgramDataPrivate() => ServiceFolderSecurity.IsPrivateTo(
         new DirectoryInfo(ProgramDataDir), ServiceFolderSecurity.System, ServiceFolderSecurity.Administrators);
 
     public static void AppendLog(string message)

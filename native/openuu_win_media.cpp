@@ -970,6 +970,18 @@ bool try_init_encoder_mft(
     return ok;
 }
 
+// The stream can change size after the last picture was kept, and that picture is then too small for the new size.
+bool last_frame_fits(const OpenUUWinDecoder *dec) {
+    if (dec->frameW <= 0 || dec->frameH <= 0) return false;
+    const size_t rowBytes = (static_cast<size_t>(dec->frameW) + 1) & ~static_cast<size_t>(1);
+    const size_t rows = static_cast<size_t>(dec->frameH);
+    const size_t yStride = static_cast<size_t>(dec->lastYStride);
+    const size_t uvStride = static_cast<size_t>(dec->lastUvStride);
+    return yStride >= rowBytes && uvStride >= rowBytes
+        && dec->lastUvOffset >= yStride * rows
+        && dec->lastNv12.size() >= dec->lastUvOffset + uvStride * ((rows + 1) / 2);
+}
+
 bool configure_decoder_output_type(OpenUUWinDecoder *dec) {
     if (!dec || !dec->mft) return false;
 
@@ -1576,19 +1588,22 @@ OPENUU_MEDIA_API int32_t openuu_decoder_decode_annexb(
             if (outSample) {
                 ComPtr<IMFMediaBuffer> buf;
                 if (SUCCEEDED(outSample->ConvertToContiguousBuffer(&buf)) && buf) {
-                    ComPtr<IMF2DBuffer> buf2d;
+                    ComPtr<IMF2DBuffer2> buf2d;
                     if (SUCCEEDED(buf.As(&buf2d)) && buf2d) {
                         BYTE *scanline0 = nullptr;
                         LONG pitch = 0;
-                        if (SUCCEEDED(buf2d->Lock2D(&scanline0, &pitch)) && scanline0 && pitch > 0) {
-                            const size_t yBytes = static_cast<size_t>(pitch) * dec->allocH;
-                            const size_t uvBytes = static_cast<size_t>(pitch) * (dec->allocH / 2);
-                            dec->lastNv12.resize(yBytes + uvBytes);
-                            std::memcpy(dec->lastNv12.data(), scanline0, yBytes + uvBytes);
-                            dec->lastYStride = pitch;
-                            dec->lastUvStride = pitch;
-                            dec->lastUvOffset = yBytes;
-                            gotFrame = true;
+                        BYTE *start = nullptr;
+                        DWORD length = 0;
+                        if (SUCCEEDED(buf2d->Lock2DSize(MF2DBuffer_LockFlags_Read, &scanline0, &pitch, &start, &length))) {
+                            const size_t yBytes = static_cast<size_t>(std::max<LONG>(pitch, 0)) * dec->allocH;
+                            const size_t frameBytes = yBytes + yBytes / 2;
+                            if (frameBytes > 0 && static_cast<size_t>(scanline0 - start) + frameBytes <= length) {
+                                dec->lastNv12.assign(scanline0, scanline0 + frameBytes);
+                                dec->lastYStride = pitch;
+                                dec->lastUvStride = pitch;
+                                dec->lastUvOffset = yBytes;
+                                gotFrame = true;
+                            }
                             buf2d->Unlock2D();
                         }
                     } else {
@@ -1644,7 +1659,7 @@ OPENUU_MEDIA_API int32_t openuu_decoder_decode_annexb(
         return -5;
     }
 
-    if (!decoded || dec->frameW <= 0 || dec->frameH <= 0 || dec->lastNv12.empty()) {
+    if (!decoded || !last_frame_fits(dec)) {
         return 0;
     }
 
@@ -1677,7 +1692,7 @@ OPENUU_MEDIA_API int32_t openuu_decoder_copy_last_bgra(
     int32_t out_bgra_stride,
     int32_t out_capacity
 ) {
-    if (!dec || dec->lastNv12.empty() || dec->frameW <= 0 || dec->frameH <= 0 || !out_bgra) {
+    if (!dec || !last_frame_fits(dec) || !out_bgra) {
         return -1;
     }
     int32_t stride = out_bgra_stride > 0 ? out_bgra_stride : (dec->frameW * 4);

@@ -9,7 +9,7 @@ using Quadrum.Media;
 namespace Quadrum.Peer;
 
 /// <summary>
-/// Pure-C# TLS 1.3 client for Quadrum LAN/Tailscale hosts (cards 2566A, 2912A, 2914A).
+/// Pure-C# TLS client for Quadrum LAN/Tailscale hosts (cards 2566A, 2912A, 2914A).
 /// Verifies server certificate fingerprint via <see cref="TrustedHostStore"/>, authenticates via HMAC-SHA256 PIN proof,
 /// feeds H.264/HEVC frames into <see cref="VideoDisplayRenderer"/>, plays AAC-LC audio via <see cref="AudioStreamPlayer"/>,
 /// and supports switching between Full Desktop and Single-App Seamless Windows.
@@ -43,7 +43,7 @@ public sealed class QuadrumPeerClient : IDisposable
     }
 
     /// <summary>
-    /// Connects over TLS 1.3, validates the server's certificate via <paramref name="approveCertificate"/> (card 2566A),
+    /// Connects over TLS, validates the server's certificate via <paramref name="approveCertificate"/> (card 2566A),
     /// and completes the HMAC-SHA256 PIN handshake. <c>CanRetry</c> is false when trying again by itself would only
     /// repeat a refusal, by the user or by the host.
     /// </summary>

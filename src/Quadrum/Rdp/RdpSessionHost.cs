@@ -172,6 +172,12 @@ public sealed class RdpSessionHost : IDisposable
         {
         }
 
+        if (_rdp.GetOcx() is IMsRdpClientNonScriptable7 { CameraRedirConfigCollection: { } cameras })
+        {
+            cameras.RedirectByDefault = dev.Camera;
+            cameras.Rescan();
+        }
+
         _rdp.OnConnected += (_, _) =>
         {
             _connected = true;

@@ -11,7 +11,7 @@ using Quadrum.Core.Protocol;
 namespace Quadrum.Host;
 
 /// <summary>
-/// Pure-C# LAN / Tailscale TLS 1.3 Quadrum host server (cards 2911A, 2912A, 2914A).
+/// Pure-C# LAN / Tailscale TLS Quadrum host server (cards 2911A, 2912A, 2914A).
 /// Zero public relays, zero coordination servers, zero external STUN.
 /// Streams either Full Desktop (DXGI + GDI fallback) or a Single App Window (PrintWindow) encoded via
 /// <c>quadrum_media.dll</c> (H.264/HEVC) plus 48 kHz WASAPI loopback AAC-LC audio.
@@ -103,7 +103,7 @@ public sealed class QuadrumHostServer : IDisposable
             {
                 ServerCertificate = _certificate,
                 ClientCertificateRequired = false,
-                EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
+                EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12, // Windows 10 has no TLS 1.3
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             }, signInCt).ConfigureAwait(false);
 
@@ -233,13 +233,14 @@ public sealed class QuadrumHostServer : IDisposable
                         case "text":
                         case "resize":
                         case "shortcut":
-                            _input.Enqueue(msg);
+                            _input.Enqueue(ssl, msg);
                             break;
                     }
                 }
             }
             finally
             {
+                _input.EndSession(ssl);
                 StopVideoStream();
                 audio.Stop();
             }
