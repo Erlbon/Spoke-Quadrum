@@ -4,38 +4,12 @@ using Quadrum.Core;
 
 namespace Quadrum.Vnc;
 
-/// <summary>Maps WPF keys, Unicode characters, and Roda shortcuts onto X11 KeySyms for RFB/VNC.</summary>
+/// <summary>Maps WPF control keys, Unicode characters, and Roda shortcuts onto X11 KeySyms for RFB/VNC.</summary>
 public static class VncKeyMapper
 {
-    public static KeySymbol? FromWpfKey(Key key, ModifierKeys modifiers)
+    /// <summary>The KeySym of a key that types no character, or null when the keyboard layout decides.</summary>
+    public static KeySymbol? FromControlKey(Key key)
     {
-        bool shift = (modifiers & ModifierKeys.Shift) != 0;
-
-        if (key is >= Key.A and <= Key.Z)
-        {
-            int offset = key - Key.A;
-            return (KeySymbol)((shift ? 'A' : 'a') + offset);
-        }
-
-        if (key is >= Key.D0 and <= Key.D9)
-        {
-            if (!shift) return (KeySymbol)('0' + (key - Key.D0));
-            return (key - Key.D0) switch
-            {
-                0 => (KeySymbol)')',
-                1 => (KeySymbol)'!',
-                2 => (KeySymbol)'@',
-                3 => (KeySymbol)'#',
-                4 => (KeySymbol)'$',
-                5 => (KeySymbol)'%',
-                6 => (KeySymbol)'^',
-                7 => (KeySymbol)'&',
-                8 => (KeySymbol)'*',
-                9 => (KeySymbol)'(',
-                _ => null,
-            };
-        }
-
         if (key is >= Key.F1 and <= Key.F12)
             return (KeySymbol)(0xFFBE + (key - Key.F1));
 
@@ -65,17 +39,6 @@ public static class VncKeyMapper
             Key.RightAlt => (KeySymbol)0xFFEA,
             Key.LWin => (KeySymbol)0xFFEB,
             Key.RWin => (KeySymbol)0xFFEC,
-            Key.OemMinus => (KeySymbol)(shift ? '_' : '-'),
-            Key.OemPlus => (KeySymbol)(shift ? '+' : '='),
-            Key.OemOpenBrackets => (KeySymbol)(shift ? '{' : '['),
-            Key.OemCloseBrackets => (KeySymbol)(shift ? '}' : ']'),
-            Key.OemPipe => (KeySymbol)(shift ? '|' : '\\'),
-            Key.OemSemicolon => (KeySymbol)(shift ? ':' : ';'),
-            Key.OemQuotes => (KeySymbol)(shift ? '"' : '\''),
-            Key.OemComma => (KeySymbol)(shift ? '<' : ','),
-            Key.OemPeriod => (KeySymbol)(shift ? '>' : '.'),
-            Key.OemQuestion => (KeySymbol)(shift ? '?' : '/'),
-            Key.OemTilde => (KeySymbol)(shift ? '~' : '`'),
             _ => null,
         };
     }

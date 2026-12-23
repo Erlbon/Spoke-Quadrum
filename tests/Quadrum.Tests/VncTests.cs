@@ -1,0 +1,203 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Windows.Input;
+using System.Windows.Threading;
+using MarcusW.VncClient;
+using Quadrum.Core;
+using Quadrum.Vnc;
+using Xunit;
+
+namespace Quadrum.Tests;
+
+public sealed class VncTests
+{
+    [DllImport("user32.dll")] private static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[]? layouts);
+
+    private const byte VkShift = 0x10, VkControl = 0x11, VkMenu = 0x12;
+
+    private static char? Typed(uint vk, IntPtr layout, out bool isAccent, params byte[] held)
+    {
+        var state = new byte[256];
+        foreach (byte key in held) state[key] = 0x80;
+        return VncKeyboard.CharacterOf(vk, state, layout, out isAccent);
+    }
+
+    [Fact]
+    public void Keyboard_UsesTheNorwegianLayout()
+    {
+        var layouts = new IntPtr[GetKeyboardLayoutList(0, null)];
+        GetKeyboardLayoutList(layouts.Length, layouts);
+        IntPtr norwegian = layouts.FirstOrDefault(l => (l.ToInt64() & 0xFFFF) == 0x0414);
+        if (norwegian == IntPtr.Zero) return; // loading it here would change this PC's keyboard list
+
+        Assert.Equal('ø', Typed(0xC0, norwegian, out _));
+        Assert.Equal('Ø', Typed(0xC0, norwegian, out _, VkShift));
+        Assert.Equal('@', Typed('2', norwegian, out _, VkControl, VkMenu));
+        Assert.Equal('c', Typed('C', norwegian, out _, VkControl));
+        Assert.Null(Typed(0xBA, norwegian, out bool isAccent)); // the ¨ key
+        Assert.True(isAccent);
+    }
+
+    [Fact]
+    public void Keyboard_ReleasesWhatItPressedAndMarksExtendedKeys()
+    {
+        var sent = new List<(KeySymbol Symbol, uint Position, bool Pressed)>();
+        var keyboard = new VncKeyboard((symbol, position, pressed) => sent.Add((symbol, position, pressed)), () => true);
+
+        keyboard.Press(Key.Left, 1, isRepeat: false);
+        keyboard.Press(Key.A, 2, isRepeat: false);
+        keyboard.ReleaseAll();
+
+        Assert.Equal(((KeySymbol)0xFF51, 0xCBu, true), sent[0]);
+        Assert.Equal(0x1Eu, sent[1].Position);
+        Assert.Equal(sent.Take(2).Select(k => (k.Symbol, k.Position)).Order(), sent.Skip(2).Select(k => (k.Symbol, k.Position)).Order());
+        Assert.All(sent.Skip(2), k => Assert.False(k.Pressed));
+    }
+
+    [Fact]
+    public void Keyboard_SendsAltGrWithoutItsExtraCtrl()
+    {
+        var sent = new List<(KeySymbol Symbol, bool Pressed)>();
+        var keyboard = new VncKeyboard((symbol, _, pressed) => sent.Add((symbol, pressed)), () => true);
+
+        keyboard.Press(Key.LeftCtrl, 5, isRepeat: false);
+        keyboard.Press(Key.RightAlt, 5, isRepeat: false);
+
+        Assert.Equal([((KeySymbol)0xFFE3, true), ((KeySymbol)0xFFE3, false), ((KeySymbol)0xFE03, true)], sent);
+    }
+
+    [Fact]
+    public async Task Driver_AsksAgainAfterAWrongPasswordAndSendsKeyPositions()
+    {
+        using var server = new SmallVncServer(refusals: 1);
+        using var ui = new UiThread();
+        var prompts = new ConcurrentQueue<bool>();
+        using var target = new VncRenderTarget(ui.Dispatcher);
+        using var driver = new VncSessionDriver(
+            new SessionLaunchOptions { Host = "127.0.0.1", Port = server.Port }, target, ui.Dispatcher,
+            lastOneFailed => { prompts.Enqueue(lastOneFailed); return "made-up"; });
+        driver.Start();
+
+        Assert.True(SpinWait.SpinUntil(() => driver.SendsKeyPositions, 10_000), "The server's key position support was not noticed.");
+        Assert.Equal([false, true], prompts);
+
+        driver.SendKey((KeySymbol)'ø', 0x27, true);
+        byte[] message = await server.KeyMessage.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal([255, 0, 0, 1, 0, 0, 0, 0xF8, 0, 0, 0, 0x27], message);
+
+        var dropped = new TaskCompletionSource();
+        driver.Reconnecting += (_, _) => dropped.TrySetResult();
+        server.Dispose();
+        await dropped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Driver_EndsWhenThePasswordPromptIsCancelled()
+    {
+        using var server = new SmallVncServer(refusals: 0);
+        using var ui = new UiThread();
+        using var target = new VncRenderTarget(ui.Dispatcher);
+        using var driver = new VncSessionDriver(
+            new SessionLaunchOptions { Host = "127.0.0.1", Port = server.Port }, target, ui.Dispatcher, _ => null);
+        var ended = new TaskCompletionSource<int>();
+        driver.Ended += (_, exitCode) => ended.TrySetResult(exitCode);
+        driver.Start();
+
+        Assert.Equal(QuadrumExitCodes.ConnectFailed, await ended.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    private sealed class UiThread : IDisposable
+    {
+        public Dispatcher Dispatcher { get; }
+
+        public UiThread()
+        {
+            var ready = new TaskCompletionSource<Dispatcher>();
+            var thread = new Thread(() => { ready.SetResult(Dispatcher.CurrentDispatcher); Dispatcher.Run(); }) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            Dispatcher = ready.Task.Result;
+        }
+
+        public void Dispose() => Dispatcher.InvokeShutdown();
+    }
+
+    /// <summary>Speaks just enough RFB 3.8 on loopback to refuse or accept a password and confirm QEMU's key extension.</summary>
+    private sealed class SmallVncServer : IDisposable
+    {
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly TaskCompletionSource<byte[]> _keyMessage = new();
+        private int _refusals;
+        private volatile TcpClient? _current;
+
+        public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
+        public Task<byte[]> KeyMessage => _keyMessage.Task;
+
+        public SmallVncServer(int refusals)
+        {
+            _refusals = refusals;
+            _listener.Start();
+            _ = Task.Run(async () =>
+            {
+                while (true)
+                {
+                    using var client = await _listener.AcceptTcpClientAsync();
+                    _current = client;
+                    try { Serve(client.GetStream()); }
+                    catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                }
+            });
+        }
+
+        private void Serve(NetworkStream s)
+        {
+            byte[] Read(int count) { var b = new byte[count]; s.ReadExactly(b); return b; }
+
+            s.Write("RFB 003.008\n"u8);
+            Read(12);
+            s.Write([1, 2]); // one security type: password
+            Read(1);
+            s.Write(new byte[16]);
+            Read(16);
+            if (_refusals-- > 0)
+            {
+                s.Write([0, 0, 0, 1, 0, 0, 0, 2, (byte)'n', (byte)'o']);
+                return;
+            }
+            s.Write(new byte[4]);
+            Read(1);
+            s.Write([0, 16, 0, 16, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 1, (byte)'t']);
+
+            while (true)
+            {
+                byte type = Read(1)[0];
+                switch (type)
+                {
+                    case 0: Read(19); break;
+                    case 2:
+                        int count = BinaryPrimitives.ReadUInt16BigEndian(Read(3).AsSpan(1));
+                        bool asked = false;
+                        for (int i = 0; i < count; i++) asked |= BinaryPrimitives.ReadInt32BigEndian(Read(4)) == -258;
+                        if (asked) s.Write([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFE, 0xFE]);
+                        break;
+                    case 3: Read(9); break;
+                    case 4: Read(7); break;
+                    case 5: Read(5); break;
+                    case 255: _keyMessage.TrySetResult([type, .. Read(11)]); break;
+                    default: throw new IOException($"Unexpected message {type}");
+                }
+            }
+        }
+
+        /// <summary>Hangs up as well: the VNC library cannot close a connection while the server stays silent.</summary>
+        public void Dispose()
+        {
+            _listener.Stop();
+            _current?.Close();
+        }
+    }
+}

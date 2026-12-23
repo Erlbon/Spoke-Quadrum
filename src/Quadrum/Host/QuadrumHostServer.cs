@@ -205,7 +205,7 @@ public sealed class QuadrumHostServer : IDisposable
                             bool preferHevc = msg.PreferHevc;
                             forceKeyframe.Value = true;
                             streamTask = Task.Factory.StartNew(
-                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe, sct),
+                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe, sct, ct),
                                 sct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                             if (msg.AudioEnabled) audio.Start(msg.MuteHost);
                             break;
@@ -258,7 +258,8 @@ public sealed class QuadrumHostServer : IDisposable
         int fps,
         bool preferHevc,
         volatile_ref_bool forceKeyframe,
-        CancellationToken ct)
+        CancellationToken ct,
+        CancellationToken sessionCt)
     {
         QuadrumMediaNative.openuu_media_startup();
 
@@ -366,7 +367,7 @@ public sealed class QuadrumHostServer : IDisposable
                                 Width = (ushort)encW,
                                 Height = (ushort)encH,
                                 Data = payload,
-                            }, ct).GetAwaiter().GetResult();
+                            }, sessionCt).GetAwaiter().GetResult(); // stopping the stream must not cut a frame in half
                         }
                         catch
                         {

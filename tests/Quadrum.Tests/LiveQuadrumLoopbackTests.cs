@@ -33,6 +33,22 @@ public sealed class LiveQuadrumLoopbackTests
     }
 
     [Fact]
+    public async Task Client_GivesUpOnAHostThatNeverAnswers()
+    {
+        var silent = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        silent.Start();
+        try
+        {
+            using var renderer = new VideoDisplayRenderer(dispatcher: null);
+            using var client = new QuadrumPeerClient(new TrustedHostStore(Path.GetTempPath()), renderer);
+            var connecting = client.ConnectAsync(
+                "127.0.0.1", ((IPEndPoint)silent.LocalEndpoint).Port, _ => false, () => null);
+            await Assert.ThrowsAsync<TimeoutException>(() => connecting.WaitAsync(TimeSpan.FromSeconds(20)));
+        }
+        finally { silent.Stop(); }
+    }
+
+    [Fact]
     public async Task QuadrumHostAndClient_EnforcesTrustAndPinAndStreamsLiveH264OverTls13()
     {
         string hostDir = Path.Combine(Path.GetTempPath(), "quadrum-host-" + Guid.NewGuid().ToString("N"));
@@ -60,7 +76,7 @@ public sealed class LiveQuadrumLoopbackTests
             using (var client = new QuadrumPeerClient(trustStore, renderer))
             {
                 CertTrustStatus? seenStatus = null;
-                var (ok, err) = await client.ConnectAsync(
+                var (ok, err, canRetry) = await client.ConnectAsync(
                     "127.0.0.1",
                     server.BoundPort,
                     approveCertificate: check =>
@@ -71,6 +87,7 @@ public sealed class LiveQuadrumLoopbackTests
                     promptPin: () => "842196");
 
                 Assert.False(ok);
+                Assert.False(canRetry);
                 Assert.Equal(CertTrustStatus.Changed, seenStatus);
                 Assert.Contains("certificate", err ?? "", StringComparison.OrdinalIgnoreCase);
             }
@@ -79,13 +96,14 @@ public sealed class LiveQuadrumLoopbackTests
             using (var renderer = new VideoDisplayRenderer(dispatcher: null))
             using (var client = new QuadrumPeerClient(trustStore, renderer))
             {
-                var (ok, err) = await client.ConnectAsync(
+                var (ok, err, canRetry) = await client.ConnectAsync(
                     "127.0.0.1",
                     server.BoundPort,
                     approveCertificate: _ => true,
                     promptPin: () => "000000");
 
                 Assert.False(ok);
+                Assert.False(canRetry);
                 Assert.Contains("PIN", err ?? "", StringComparison.OrdinalIgnoreCase);
             }
 
@@ -108,7 +126,7 @@ public sealed class LiveQuadrumLoopbackTests
             using (var client = new QuadrumPeerClient(trustStore, renderer))
             {
                 bool certCallbackCalled = false;
-                var (ok, err) = await client.ConnectAsync(
+                var (ok, err, _) = await client.ConnectAsync(
                     "127.0.0.1",
                     server.BoundPort,
                     approveCertificate: _ => { certCallbackCalled = true; return true; },
@@ -126,6 +144,19 @@ public sealed class LiveQuadrumLoopbackTests
                 Assert.Equal(320, decodedW);
                 Assert.Equal(240, decodedH);
                 Assert.True(renderer.TotalDecodedFrames >= 3);
+
+                // 4. Switching what is shown, again and again, keeps the session
+                bool dropped = false;
+                client.Disconnected += _ => dropped = true;
+                for (int i = 0; i < 10; i++)
+                {
+                    await client.StartStreamAsync(windowId: 0, fps: 60, audioEnabled: false);
+                    await Task.Delay(60);
+                }
+                decodedCount = 0;
+                decodedThree.Reset();
+                Assert.True(decodedThree.Wait(TimeSpan.FromSeconds(6)), "The picture stopped after switching.");
+                Assert.False(dropped);
             }
         }
         finally

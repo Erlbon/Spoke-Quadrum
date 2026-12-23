@@ -265,7 +265,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
                         int fps = Math.Clamp(msg.Fps > 0 ? msg.Fps : 30, 10, 60);
                         forceKeyframe.Value = true;
                         streamTask = Task.Factory.StartNew(
-                            () => RunWebVideoLoop(ws, writeLock, targetWin, fps, forceKeyframe, sct),
+                            () => RunWebVideoLoop(ws, writeLock, targetWin, fps, forceKeyframe, sct, ct),
                             sct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                         break;
 
@@ -313,7 +313,8 @@ public sealed class QuadrumWebViewerServer : IDisposable
         uint windowId,
         int fps,
         VolatileFlag forceKeyframe,
-        CancellationToken ct)
+        CancellationToken ct,
+        CancellationToken sessionCt)
     {
         QuadrumMediaNative.openuu_media_startup();
 
@@ -415,7 +416,8 @@ public sealed class QuadrumWebViewerServer : IDisposable
                         try
                         {
                             writeLock.Wait(ct);
-                            try { ws.SendAsync(payload, WebSocketMessageType.Binary, true, ct).GetAwaiter().GetResult(); }
+                            // Cancelling a send aborts the whole WebSocket, so only the end of the session may do that.
+                            try { ws.SendAsync(payload, WebSocketMessageType.Binary, true, sessionCt).GetAwaiter().GetResult(); }
                             finally { writeLock.Release(); }
                         }
                         catch
