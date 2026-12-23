@@ -34,11 +34,11 @@ public sealed class VncTests
         IntPtr norwegian = layouts.FirstOrDefault(l => (l.ToInt64() & 0xFFFF) == 0x0414);
         if (norwegian == IntPtr.Zero) return; // loading it here would change this PC's keyboard list
 
-        Assert.Equal('ø', Typed(0xC0, norwegian, out _));
-        Assert.Equal('Ø', Typed(0xC0, norwegian, out _, VkShift));
+        Assert.Equal('Ã¸', Typed(0xC0, norwegian, out _));
+        Assert.Equal('Ã˜', Typed(0xC0, norwegian, out _, VkShift));
         Assert.Equal('@', Typed('2', norwegian, out _, VkControl, VkMenu));
         Assert.Equal('c', Typed('C', norwegian, out _, VkControl));
-        Assert.Null(Typed(0xBA, norwegian, out bool isAccent)); // the ¨ key
+        Assert.Null(Typed(0xBA, norwegian, out bool isAccent)); // the Â¨ key
         Assert.True(isAccent);
     }
 
@@ -85,7 +85,7 @@ public sealed class VncTests
         Assert.True(SpinWait.SpinUntil(() => driver.SendsKeyPositions, 10_000), "The server's key position support was not noticed.");
         Assert.Equal([false, true], prompts);
 
-        driver.SendKey((KeySymbol)'ø', 0x27, true);
+        driver.SendKey((KeySymbol)'Ã¸', 0x27, true);
         byte[] message = await server.KeyMessage.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal([255, 0, 0, 1, 0, 0, 0, 0xF8, 0, 0, 0, 0x27], message);
 
