@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Net.Security;
 using Quadrum.Core.Protocol;
 using Quadrum.Host;
 using Quadrum.Media;
@@ -46,6 +47,58 @@ public sealed class LiveQuadrumLoopbackTests
             await Assert.ThrowsAsync<TimeoutException>(() => connecting.WaitAsync(TimeSpan.FromSeconds(20)));
         }
         finally { silent.Stop(); }
+    }
+
+    /// <summary>The host here only listens: the real one would type on this PC.</summary>
+    [Fact]
+    public async Task Client_ReleasesOnlyTheKeysStillHeld()
+    {
+        var dir = Directory.CreateTempSubdirectory("quadrum-test-keys-");
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var keys = Task.Run(async () =>
+            {
+                using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(dir.FullName);
+                using var tcp = await listener.AcceptTcpClientAsync();
+                using var ssl = new SslStream(tcp.GetStream());
+                using var writeLock = new SemaphoreSlim(1, 1);
+                await ssl.AuthenticateAsServerAsync(certificate);
+                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "challenge", Nonce = "00" }, default);
+                await QuadrumFraming.ReadFrameAsync(ssl, default);
+                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "auth_ack", Accepted = true }, default);
+
+                var seen = new List<(ushort Key, bool Down)>();
+                while (true)
+                {
+                    var frame = await QuadrumFraming.ReadFrameAsync(ssl, default);
+                    var msg = QuadrumFraming.DecodeControl(frame!.Value.Payload)!;
+                    if (msg.Type == "text") return seen;
+                    if (msg.Type == "key") seen.Add((msg.VirtualKey, msg.IsDown));
+                }
+            });
+
+            using var renderer = new VideoDisplayRenderer(dispatcher: null);
+            using var client = new QuadrumPeerClient(new TrustedHostStore(dir.FullName), renderer);
+            var (ok, err, _) = await client.ConnectAsync(
+                "127.0.0.1", ((IPEndPoint)listener.LocalEndpoint).Port, _ => true, () => "made-up");
+            Assert.True(ok, err);
+
+            client.SendKey(0x41, true);
+            client.SendKey(0x41, false);
+            client.SendKey(0x12, true);
+            client.ReleaseKeys();
+            client.ReleaseKeys();
+            client.SendText("end");
+
+            Assert.Equal([(0x41, true), (0x41, false), (0x12, true), (0x12, false)], await keys.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            listener.Stop();
+            dir.Delete(recursive: true);
+        }
     }
 
     [Fact]

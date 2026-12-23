@@ -277,13 +277,20 @@ public static class QuadrumWebViewerPage
       y: Math.max(0, Math.min(remoteH - 1, Math.round((e.clientY - r.top) * remoteH / r.height)))
     };
   }
+  const hostButton = [0, 2, 1]; // browsers count left, middle, right; the host left, right, middle
   canvas.addEventListener('mousemove', e => { const p = mapCoords(e); if (p) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'move', x: p.x, y: p.y, width: remoteW, height: remoteH }); });
-  canvas.addEventListener('mousedown', e => { canvas.focus(); const p = mapCoords(e); if (p) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'down', x: p.x, y: p.y, width: remoteW, height: remoteH, button: e.button }); });
-  canvas.addEventListener('mouseup', e => { const p = mapCoords(e); if (p) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'up', x: p.x, y: p.y, width: remoteW, height: remoteH, button: e.button }); });
+  canvas.addEventListener('mousedown', e => { canvas.focus(); const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'down', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
+  canvas.addEventListener('mouseup', e => { const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'up', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { const p = mapCoords(e); if (p) { e.preventDefault(); sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'wheel', x: p.x, y: p.y, width: remoteW, height: remoteH, wheelDelta: e.deltaY < 0 ? 120 : -120 }); } }, { passive: false });
-  canvas.addEventListener('keydown', e => { if (e.keyCode > 0 && e.keyCode <= 255) { e.preventDefault(); sendJson({ type: 'key', windowId: activeWin, virtualKey: e.keyCode, isDown: true }); } });
-  canvas.addEventListener('keyup', e => { if (e.keyCode > 0 && e.keyCode <= 255) { e.preventDefault(); sendJson({ type: 'key', windowId: activeWin, virtualKey: e.keyCode, isDown: false }); } });
+  const heldKeys = new Set();
+  function sendKey(code, isDown) {
+    if (isDown) heldKeys.add(code); else heldKeys.delete(code);
+    sendJson({ type: 'key', windowId: activeWin, virtualKey: code, isDown });
+  }
+  canvas.addEventListener('keydown', e => { if (e.keyCode > 0 && e.keyCode <= 255) { e.preventDefault(); sendKey(e.keyCode, true); } });
+  canvas.addEventListener('keyup', e => { if (e.keyCode > 0 && e.keyCode <= 255) { e.preventDefault(); sendKey(e.keyCode, false); } });
+  canvas.addEventListener('blur', () => [...heldKeys].forEach(code => sendKey(code, false))); // the keyup goes elsewhere
 })();
 </script>
 </body>

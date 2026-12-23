@@ -22,6 +22,7 @@ public sealed class QuadrumPeerClient : IDisposable
     private readonly VideoDisplayRenderer _renderer;
     private readonly AudioStreamPlayer _audio = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly HashSet<ushort> _heldKeys = [];
 
     private TcpClient? _tcp;
     private SslStream? _ssl;
@@ -212,7 +213,10 @@ public sealed class QuadrumPeerClient : IDisposable
             WheelDelta = wheelDelta,
         });
 
-    public void SendKey(ushort vk, bool isDown) =>
+    public void SendKey(ushort vk, bool isDown)
+    {
+        if (isDown) _heldKeys.Add(vk);
+        else _heldKeys.Remove(vk);
         SendControlFireAndForget(new ControlMessage
         {
             Type = "key",
@@ -220,6 +224,12 @@ public sealed class QuadrumPeerClient : IDisposable
             VirtualKey = vk,
             IsDown = isDown,
         });
+    }
+
+    public void ReleaseKeys()
+    {
+        foreach (ushort vk in _heldKeys.ToList()) SendKey(vk, false);
+    }
 
     public void SendText(string text) =>
         SendControlFireAndForget(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });

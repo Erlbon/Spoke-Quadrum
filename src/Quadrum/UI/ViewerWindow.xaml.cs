@@ -123,6 +123,12 @@ public partial class ViewerWindow : Window
             }
         };
 
+        ViewportGrid.LostKeyboardFocus += (_, _) => // the key-up goes to another window
+        {
+            _vncKeyboard?.ReleaseAll();
+            _quadrumClient?.ReleaseKeys();
+        };
+
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Activated += (_, _) => UpdateFullScreenKeyCapture();
@@ -518,7 +524,6 @@ public partial class ViewerWindow : Window
 
         _vncDriver = new VncSessionDriver(_options, _vncTarget, Dispatcher, PromptVncPassword);
         _vncKeyboard = new VncKeyboard(_vncDriver.SendKey, () => _vncDriver.SendsKeyPositions);
-        ViewportGrid.LostKeyboardFocus += (_, _) => _vncKeyboard.ReleaseAll(); // the key-up goes to another window
         _vncDriver.Connected += name => Dispatcher.BeginInvoke(() =>
         {
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
