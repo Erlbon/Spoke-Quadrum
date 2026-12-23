@@ -31,6 +31,7 @@ public sealed class RdpSessionHost : IDisposable
     public event Action? Connected;
     public event Action<int>? AutoReconnecting; // attempt number
     public event Action<string, int, int>? Disconnected; // (message, exitCode, disconnect reason)
+    public event Action? SignedOut; // instead of Disconnected
     public event Action<bool>? FullScreenRequested;
     public event Action? WindowToggleRequested;
 
@@ -201,7 +202,12 @@ public sealed class RdpSessionHost : IDisposable
         {
             bool wasConnected = _connected;
             _connected = false;
-            // DiscReason 1 = local user disconnect, 2 = remote logoff, 3 = remote admin disconnect
+            if (RdpDisconnect.IsSignOut((int)_rdp.ExtendedDisconnectReason))
+            {
+                SignedOut?.Invoke();
+                return;
+            }
+            // DiscReason 1 = local disconnect, 2 = remote, by the user, 3 = remote, by the server
             bool normal = _userClosed || e.discReason is 1 or 2;
             int exitCode = normal
                 ? QuadrumExitCodes.NormalClose
