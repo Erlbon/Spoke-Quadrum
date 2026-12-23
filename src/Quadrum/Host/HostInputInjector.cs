@@ -142,18 +142,22 @@ public sealed class HostInputInjector : IDisposable
 
     private void HandleMouse(IntPtr hwnd, ControlMessage msg)
     {
-        int screenX = msg.X;
-        int screenY = msg.Y;
+        int sw = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
+        int sh = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+        int screenX, screenY;
         if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var b))
         {
             if (string.Equals(msg.MouseAction, "down", StringComparison.OrdinalIgnoreCase))
                 FocusWindow(hwnd);
-            screenX = b.Left + msg.X;
-            screenY = b.Top + msg.Y;
+            screenX = b.Left + DisplayMath.ScalePixel(msg.X, msg.Width, b.Width);
+            screenY = b.Top + DisplayMath.ScalePixel(msg.Y, msg.Height, b.Height);
+        }
+        else
+        {
+            screenX = DisplayMath.ScalePixel(msg.X, msg.Width, sw);
+            screenY = DisplayMath.ScalePixel(msg.Y, msg.Height, sh);
         }
 
-        int sw = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
-        int sh = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
         int absX = (int)Math.Round(Math.Clamp(screenX, 0, sw - 1) * 65535.0 / Math.Max(1, sw - 1));
         int absY = (int)Math.Round(Math.Clamp(screenY, 0, sh - 1) * 65535.0 / Math.Max(1, sh - 1));
 

@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Threading;
 using MarcusW.VncClient;
+using MarcusW.VncClient.Protocol;
+using MarcusW.VncClient.Protocol.Implementation;
 using MarcusW.VncClient.Protocol.Implementation.MessageTypes.Outgoing;
 using MarcusW.VncClient.Protocol.Implementation.Services.Transports;
 using MarcusW.VncClient.Protocol.SecurityTypes;
@@ -20,16 +22,20 @@ public sealed class VncSessionDriver : IDisposable
     private readonly SessionLaunchOptions _options;
     private readonly VncRenderTarget _renderTarget;
     private readonly Dispatcher _dispatcher;
-    private readonly Func<string?> _promptPassword;
+    private readonly Func<bool, string?> _promptPassword; // told whether the last password failed
     private readonly ReconnectPolicy _reconnect = new();
 
-    private readonly VncClient _client = new(NullLoggerFactory.Instance);
+    private readonly VncClient _client;
+    private volatile QemuKeyEventEncodingType? _qemuKeys;
     private RfbConnection? _connection;
     private CancellationTokenSource? _cts;
     private bool _everConnected;
     private bool _userClosed;
     private bool _disposed;
     private string? _sessionPassword;
+    private bool _passwordUsed;
+    private bool _passwordFailed;
+    private bool _promptCancelled;
 
     public event Action<string>? Connected;
     public event Action<string, bool>? Reconnecting; // (bannerText, canStop)
@@ -39,12 +45,16 @@ public sealed class VncSessionDriver : IDisposable
         SessionLaunchOptions options,
         VncRenderTarget renderTarget,
         Dispatcher dispatcher,
-        Func<string?> promptPassword)
+        Func<bool, string?> promptPassword)
     {
         _options = options;
         _renderTarget = renderTarget;
         _dispatcher = dispatcher;
         _promptPassword = promptPassword;
+        _client = new VncClient(NullLoggerFactory.Instance, new DefaultImplementation(
+            DefaultImplementation.GetDefaultSecurityTypes,
+            context => DefaultImplementation.GetDefaultMessageTypes(context).Append(new QemuKeyEventMessageType()),
+            context => DefaultImplementation.GetDefaultEncodingTypes(context).Append(_qemuKeys = new QemuKeyEventEncodingType())));
     }
 
     public int FrameWidth => _renderTarget.FrameWidth;
@@ -93,13 +103,17 @@ public sealed class VncSessionDriver : IDisposable
         }
     }
 
-    public void SendKey(KeySymbol sym, bool pressed)
+    /// <summary>True when the server takes key positions, so its own keyboard layout decides what they type.</summary>
+    public bool SendsKeyPositions => _qemuKeys?.IsConfirmed == true;
+
+    public void SendKey(KeySymbol sym, uint position, bool pressed)
     {
         var conn = _connection;
         if (conn == null || conn.ConnectionState != ConnectionState.Connected) return;
         try
         {
-            conn.EnqueueMessage(new KeyEventMessage(pressed, sym));
+            if (position != 0 && SendsKeyPositions) conn.EnqueueMessage(new QemuKeyEventMessage(sym, position, pressed));
+            else conn.EnqueueMessage(new KeyEventMessage(pressed, sym));
         }
         catch
         {
@@ -110,14 +124,16 @@ public sealed class VncSessionDriver : IDisposable
     {
         var keys = VncKeyMapper.ShortcutChord(shortcut);
         if (keys.Length == 0) return;
-        foreach (var k in keys) SendKey(k, true);
-        for (int i = keys.Length - 1; i >= 0; i--) SendKey(keys[i], false);
+        foreach (var k in keys) SendKey(k, 0, true);
+        for (int i = keys.Length - 1; i >= 0; i--) SendKey(keys[i], 0, false);
     }
 
     private async Task RunConnectLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && !_disposed && !_userClosed)
         {
+            _passwordUsed = false;
+            _promptCancelled = false;
             try
             {
                 var parameters = new ConnectParameters
@@ -137,6 +153,7 @@ public sealed class VncSessionDriver : IDisposable
                 var conn = await _client.ConnectAsync(parameters, ct).ConfigureAwait(false);
                 _connection = conn;
                 _everConnected = true;
+                _passwordFailed = false;
                 _reconnect.MarkConnected();
 
                 var dropTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -163,9 +180,20 @@ public sealed class VncSessionDriver : IDisposable
 
                 if (_userClosed || ct.IsCancellationRequested) break;
             }
+            catch (Exception) when (_promptCancelled)
+            {
+                Ended?.Invoke($"Signing in to {_options.DisplayTitle} was cancelled.", QuadrumExitCodes.ConnectFailed);
+                return;
+            }
             catch (OperationCanceledException)
             {
                 break;
+            }
+            catch (HandshakeFailedException) when (_passwordUsed)
+            {
+                _sessionPassword = null;
+                _passwordFailed = true;
+                continue; // asks again at once
             }
             catch (Exception ex)
             {
@@ -205,10 +233,12 @@ public sealed class VncSessionDriver : IDisposable
 
     private string? GetPassword()
     {
+        _passwordUsed = true;
         if (!string.IsNullOrEmpty(_sessionPassword))
             return _sessionPassword;
 
-        string? entered = _dispatcher.Invoke(_promptPassword);
+        string? entered = _dispatcher.Invoke(() => _promptPassword(_passwordFailed));
+        _promptCancelled = entered == null;
         if (!string.IsNullOrEmpty(entered))
             _sessionPassword = entered;
         return entered;

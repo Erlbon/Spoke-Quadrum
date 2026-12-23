@@ -16,6 +16,8 @@ namespace Quadrum.Peer;
 /// </summary>
 public sealed class QuadrumPeerClient : IDisposable
 {
+    private static readonly TimeSpan StepTime = TimeSpan.FromSeconds(10);
+
     private readonly TrustedHostStore _trustStore;
     private readonly VideoDisplayRenderer _renderer;
     private readonly AudioStreamPlayer _audio = new();
@@ -42,9 +44,10 @@ public sealed class QuadrumPeerClient : IDisposable
 
     /// <summary>
     /// Connects over TLS 1.3, validates the server's certificate via <paramref name="approveCertificate"/> (card 2566A),
-    /// and completes the HMAC-SHA256 PIN handshake.
+    /// and completes the HMAC-SHA256 PIN handshake. <c>CanRetry</c> is false when trying again by itself would only
+    /// repeat a refusal, by the user or by the host.
     /// </summary>
-    public async Task<(bool Ok, string? Error)> ConnectAsync(
+    public async Task<(bool Ok, string? Error, bool CanRetry)> ConnectAsync(
         string host,
         int port,
         Func<CertTrustCheck, bool> approveCertificate,
@@ -60,88 +63,104 @@ public sealed class QuadrumPeerClient : IDisposable
         string presentedIssuer = "";
         CertTrustCheck? trustCheck = null;
 
-        _tcp = new TcpClient { NoDelay = true };
-        await _tcp.ConnectAsync(host, port, _cts.Token).ConfigureAwait(false);
-
-        _ssl = new SslStream(_tcp.GetStream(), leaveInnerStreamOpen: false, (_, cert, _, _) =>
+        // The host gets a limited time for each step, but the user is never timed while a dialog is open.
+        using var stepCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        var step = stepCts.Token;
+        try
         {
-            if (cert == null) return false;
-            presentedFp = QuadrumTlsIdentity.Sha256Fingerprint(cert);
-            presentedSubject = cert.Subject;
-            presentedIssuer = cert.Issuer;
-            trustCheck = _trustStore.Check(hostKey, presentedFp, presentedSubject, presentedIssuer);
-            return true; // Evaluated immediately after AuthenticateAsClientAsync with user decision
-        });
+            stepCts.CancelAfter(StepTime);
+            _tcp = new TcpClient { NoDelay = true };
+            await _tcp.ConnectAsync(host, port, step).ConfigureAwait(false);
 
-        await _ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-        {
-            TargetHost = host,
-            EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
-            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
-        }, _cts.Token).ConfigureAwait(false);
+            _ssl = new SslStream(_tcp.GetStream(), leaveInnerStreamOpen: false, (_, cert, _, _) =>
+            {
+                if (cert == null) return false;
+                presentedFp = QuadrumTlsIdentity.Sha256Fingerprint(cert);
+                presentedSubject = cert.Subject;
+                presentedIssuer = cert.Issuer;
+                trustCheck = _trustStore.Check(hostKey, presentedFp, presentedSubject, presentedIssuer);
+                return true; // Evaluated immediately after AuthenticateAsClientAsync with user decision
+            });
 
-        if (trustCheck == null || string.IsNullOrEmpty(presentedFp))
-        {
-            CloseConnection();
-            return (false, "Server presented no TLS certificate.");
-        }
+            await _ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = host,
+                EnabledSslProtocols = SslProtocols.Tls13 | SslProtocols.Tls12,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            }, step).ConfigureAwait(false);
+            stepCts.CancelAfter(Timeout.InfiniteTimeSpan);
 
-        if (trustCheck.Status != CertTrustStatus.Trusted)
-        {
-            if (!approveCertificate(trustCheck))
+            if (trustCheck == null || string.IsNullOrEmpty(presentedFp))
             {
                 CloseConnection();
-                return (false, trustCheck.Status == CertTrustStatus.Changed
-                    ? "Connection stopped because the computer's certificate changed."
-                    : "Certificate was not trusted.");
+                return (false, "Server presented no TLS certificate.", true);
             }
-            _trustStore.Trust(hostKey, presentedFp, presentedSubject, presentedIssuer);
-        }
 
-        // Read challenge
-        var chFrame = await QuadrumFraming.ReadFrameAsync(_ssl, _cts.Token).ConfigureAwait(false);
-        if (chFrame == null || chFrame.Value.Kind != QuadrumFrameKind.Control)
+            if (trustCheck.Status != CertTrustStatus.Trusted)
+            {
+                if (!approveCertificate(trustCheck))
+                {
+                    CloseConnection();
+                    return (false, trustCheck.Status == CertTrustStatus.Changed
+                        ? "Connection stopped because the computer's certificate changed."
+                        : "Certificate was not trusted.", false);
+                }
+                _trustStore.Trust(hostKey, presentedFp, presentedSubject, presentedIssuer);
+            }
+
+            // Read challenge
+            stepCts.CancelAfter(StepTime);
+            var chFrame = await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false);
+            if (chFrame == null || chFrame.Value.Kind != QuadrumFrameKind.Control)
+            {
+                CloseConnection();
+                return (false, "Host closed before handshake.", true);
+            }
+            var challenge = QuadrumFraming.DecodeControl(chFrame.Value.Payload);
+            if (challenge == null || challenge.Type != "challenge" || string.IsNullOrEmpty(challenge.Nonce))
+            {
+                CloseConnection();
+                return (false, "Invalid handshake challenge from host.", true);
+            }
+
+            stepCts.CancelAfter(Timeout.InfiniteTimeSpan);
+            string? pin = promptPin();
+            if (string.IsNullOrEmpty(pin))
+            {
+                CloseConnection();
+                return (false, "Access PIN cancelled.", false);
+            }
+
+            stepCts.CancelAfter(StepTime);
+            string proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
+            await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
+            {
+                Type = "auth",
+                PinProof = proof,
+            }, step).ConfigureAwait(false);
+
+            var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false);
+            if (ackFrame == null || ackFrame.Value.Kind != QuadrumFrameKind.Control)
+            {
+                CloseConnection();
+                return (false, "Host closed during authentication.", true);
+            }
+            var ack = QuadrumFraming.DecodeControl(ackFrame.Value.Payload);
+            if (ack == null || ack.Type != "auth_ack" || !ack.Accepted)
+            {
+                CloseConnection();
+                return (false, ack?.Reason ?? "Authentication rejected.", false);
+            }
+
+            RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
+            _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
+            return (true, null, true);
+        }
+        catch (OperationCanceledException) when (!_cts.IsCancellationRequested)
         {
             CloseConnection();
-            return (false, "Host closed before handshake.");
+            throw new TimeoutException($"{host} did not answer in time.");
         }
-        var challenge = QuadrumFraming.DecodeControl(chFrame.Value.Payload);
-        if (challenge == null || challenge.Type != "challenge" || string.IsNullOrEmpty(challenge.Nonce))
-        {
-            CloseConnection();
-            return (false, "Invalid handshake challenge from host.");
-        }
-
-        string? pin = promptPin();
-        if (string.IsNullOrEmpty(pin))
-        {
-            CloseConnection();
-            return (false, "Access PIN cancelled.");
-        }
-
-        string proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
-        await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
-        {
-            Type = "auth",
-            PinProof = proof,
-        }, _cts.Token).ConfigureAwait(false);
-
-        var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, _cts.Token).ConfigureAwait(false);
-        if (ackFrame == null || ackFrame.Value.Kind != QuadrumFrameKind.Control)
-        {
-            CloseConnection();
-            return (false, "Host closed during authentication.");
-        }
-        var ack = QuadrumFraming.DecodeControl(ackFrame.Value.Payload);
-        if (ack == null || ack.Type != "auth_ack" || !ack.Accepted)
-        {
-            CloseConnection();
-            return (false, ack?.Reason ?? "Authentication rejected.");
-        }
-
-        RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
-        _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
-        return (true, null);
     }
 
     public async Task<List<RemoteWindowSummary>> ListWindowsAsync(CancellationToken ct = default)
@@ -178,7 +197,8 @@ public sealed class QuadrumPeerClient : IDisposable
         SendControlFireAndForget(new ControlMessage { Type = "audio_control", AudioEnabled = !muted, MuteHost = false });
     }
 
-    public void SendMouse(string action, int x, int y, int button = 0, int wheelDelta = 0) =>
+    /// <summary>Sends a mouse event at a pixel of the received picture, which can be smaller than the host's screen.</summary>
+    public void SendMouse(string action, int x, int y, int pictureWidth, int pictureHeight, int button = 0, int wheelDelta = 0) =>
         SendControlFireAndForget(new ControlMessage
         {
             Type = "mouse",
@@ -186,6 +206,8 @@ public sealed class QuadrumPeerClient : IDisposable
             MouseAction = action,
             X = x,
             Y = y,
+            Width = pictureWidth,
+            Height = pictureHeight,
             Button = button,
             WheelDelta = wheelDelta,
         });

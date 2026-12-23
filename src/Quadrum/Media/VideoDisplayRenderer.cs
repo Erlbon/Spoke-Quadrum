@@ -17,6 +17,8 @@ namespace Quadrum.Media;
 /// </summary>
 public sealed class VideoDisplayRenderer : IDisposable
 {
+    private const int KeyframeRequestIntervalMs = 1000;
+
     private readonly Channel<EncodedVideoPacket> _channel;
     private readonly CancellationTokenSource _cts = new();
     private readonly Dispatcher? _dispatcher;
@@ -27,6 +29,8 @@ public sealed class VideoDisplayRenderer : IDisposable
     private int _bmpHeight;
     private volatile bool _disposed;
     private volatile int _uiPresentPending;
+    private int _keyframeRequestPending;
+    private long _lastKeyframeRequestMs = -KeyframeRequestIntervalMs;
 
     private byte[] _bgraStaging = [];
     private int _stagingW;
@@ -42,7 +46,7 @@ public sealed class VideoDisplayRenderer : IDisposable
     public Action<WriteableBitmap>? OnBitmapReplaced { get; set; }
     public Action<int, int>? OnFrameDecoded { get; set; }
     public Action<VideoStreamTelemetry>? OnTelemetryUpdated { get; set; }
-    public Action<uint>? OnRequestKeyframe { get; set; }
+    public Action? OnRequestKeyframe { get; set; }
     public Action<uint>? OnHevcUnsupported { get; set; }
 
     public VideoDisplayRenderer(Dispatcher? dispatcher = null)
@@ -53,7 +57,7 @@ public sealed class VideoDisplayRenderer : IDisposable
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
             SingleWriter = false,
-        });
+        }, itemDropped: _ => RequestKeyframeSoon());
         _workerTask = Task.Factory.StartNew(
             DecodeLoopAsync,
             _cts.Token,
@@ -98,6 +102,19 @@ public sealed class VideoDisplayRenderer : IDisposable
         _disposed = true;
         _channel.Writer.TryComplete();
         _cts.Cancel();
+    }
+
+    /// <summary>A lost or undecodable packet damages the picture until the next full one, so ask for it, at most once a second.</summary>
+    private void RequestKeyframeSoon()
+    {
+        if (Interlocked.Exchange(ref _keyframeRequestPending, 1) != 0) return;
+        long wait = Interlocked.Read(ref _lastKeyframeRequestMs) + KeyframeRequestIntervalMs - Environment.TickCount64;
+        Task.Delay((int)Math.Max(0, wait)).ContinueWith(_ =>
+        {
+            Interlocked.Exchange(ref _lastKeyframeRequestMs, Environment.TickCount64);
+            Interlocked.Exchange(ref _keyframeRequestPending, 0);
+            if (!_disposed) OnRequestKeyframe?.Invoke();
+        }, TaskScheduler.Default);
     }
 
     private async Task DecodeLoopAsync()
@@ -175,7 +192,7 @@ public sealed class VideoDisplayRenderer : IDisposable
 
                     if (rc < 0)
                     {
-                        OnRequestKeyframe?.Invoke(packet.WindowId);
+                        RequestKeyframeSoon();
                         continue;
                     }
 

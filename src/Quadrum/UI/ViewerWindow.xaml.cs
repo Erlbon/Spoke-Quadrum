@@ -40,6 +40,7 @@ public partial class ViewerWindow : Window
 
     private VncRenderTarget? _vncTarget;
     private VncSessionDriver? _vncDriver;
+    private VncKeyboard? _vncKeyboard;
     private RdpSessionHost? _rdpHost;
     private readonly ReconnectPolicy _rdpReconnect = new();
     private readonly DispatcherTimer _rdpRetryTimer;
@@ -355,6 +356,7 @@ public partial class ViewerWindow : Window
             {
                 ProtocolTagText.Text = $"Quadrum · {t.Fps:0} fps · {t.DecodedWidth}×{t.DecodedHeight}";
             }),
+            OnRequestKeyframe = () => _quadrumClient?.RequestKeyframe(),
         };
 
         var trustStore = new TrustedHostStore(_options.ResolveConfigDir());
@@ -369,13 +371,15 @@ public partial class ViewerWindow : Window
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
     }
 
-    private async Task<bool> ConnectQuadrumOnceAsync(bool isReconnect, CancellationToken ct)
+    private enum ReconnectResult { Connected, Retry, GiveUp }
+
+    private async Task<ReconnectResult> ConnectQuadrumOnceAsync(bool isReconnect, CancellationToken ct)
     {
-        if (_quadrumClient == null) return false;
+        if (_quadrumClient == null) return ReconnectResult.GiveUp;
 
         try
         {
-            var (ok, err) = await _quadrumClient.ConnectAsync(
+            var (ok, err, canRetry) = await _quadrumClient.ConnectAsync(
                 _options.Host,
                 _options.Port,
                 approveCertificate: check => Dispatcher.Invoke(() =>
@@ -404,22 +408,10 @@ public partial class ViewerWindow : Window
 
             if (!ok)
             {
-                if (!isReconnect)
-                {
-                    // Clear cached PIN if auth failed so Reconnect now prompts fresh
-                    _quadrumSessionPin = null;
-                    _ = Dispatcher.BeginInvoke(() =>
-                    {
-                        ExitCode = QuadrumExitCodes.ConnectFailed;
-                        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
-                        RemoteImage.Opacity = 0.45;
-                        ReconnectText.Text = err ?? $"Could not connect to {_options.DisplayTitle}.";
-                        StopReconnectButton.Visibility = Visibility.Collapsed;
-                        ReconnectNowButton.Visibility = Visibility.Visible;
-                        ShowReconnectBanner();
-                    });
-                }
-                return false;
+                if (isReconnect && canRetry) return ReconnectResult.Retry;
+                _quadrumSessionPin = null; // it may be wrong, so ask again next time
+                ShowQuadrumFailed(err ?? $"Could not connect to {_options.DisplayTitle}.");
+                return ReconnectResult.GiveUp;
             }
 
             await _quadrumClient.StartStreamAsync(
@@ -440,28 +432,30 @@ public partial class ViewerWindow : Window
                 else
                     UpdateFullScreenKeyCapture();
             });
-            return true;
+            return ReconnectResult.Connected;
         }
         catch (OperationCanceledException)
         {
-            return false;
+            return ReconnectResult.GiveUp;
         }
         catch (Exception ex)
         {
-            if (!isReconnect)
-            {
-                _ = Dispatcher.BeginInvoke(() =>
-                {
-                    ExitCode = QuadrumExitCodes.ConnectFailed;
-                    ReconnectText.Text = ex.Message;
-                    StopReconnectButton.Visibility = Visibility.Collapsed;
-                    ReconnectNowButton.Visibility = Visibility.Visible;
-                    ShowReconnectBanner();
-                });
-            }
-            return false;
+            if (isReconnect) return ReconnectResult.Retry;
+            ShowQuadrumFailed(ex.Message);
+            return ReconnectResult.GiveUp;
         }
     }
+
+    private void ShowQuadrumFailed(string message) => Dispatcher.BeginInvoke(() =>
+    {
+        ExitCode = QuadrumExitCodes.ConnectFailed;
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
+        RemoteImage.Opacity = 0.45;
+        ReconnectText.Text = message;
+        StopReconnectButton.Visibility = Visibility.Collapsed;
+        ReconnectNowButton.Visibility = Visibility.Visible;
+        ShowReconnectBanner();
+    });
 
     private async Task ReconnectQuadrumLoopAsync(string reason)
     {
@@ -501,7 +495,7 @@ public partial class ViewerWindow : Window
             try { await Task.Delay(delay.Value, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
 
-            if (await ConnectQuadrumOnceAsync(isReconnect: true, ct).ConfigureAwait(false))
+            if (await ConnectQuadrumOnceAsync(isReconnect: true, ct).ConfigureAwait(false) != ReconnectResult.Retry)
                 return;
         }
     }
@@ -523,6 +517,8 @@ public partial class ViewerWindow : Window
         };
 
         _vncDriver = new VncSessionDriver(_options, _vncTarget, Dispatcher, PromptVncPassword);
+        _vncKeyboard = new VncKeyboard(_vncDriver.SendKey, () => _vncDriver.SendsKeyPositions);
+        ViewportGrid.LostKeyboardFocus += (_, _) => _vncKeyboard.ReleaseAll(); // the key-up goes to another window
         _vncDriver.Connected += name => Dispatcher.BeginInvoke(() =>
         {
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
@@ -592,9 +588,10 @@ public partial class ViewerWindow : Window
         _loopbackDriver.Start();
     }
 
-    private string? PromptVncPassword()
+    private string? PromptVncPassword(bool lastOneFailed)
     {
-        var dlg = new PasswordDialog(_options.DisplayTitle) { Owner = this };
+        string? prompt = lastOneFailed ? $"{_options.DisplayTitle} did not accept the password. Try again (never saved):" : null;
+        var dlg = new PasswordDialog(_options.DisplayTitle, prompt) { Owner = this };
         return dlg.ShowDialog() == true ? dlg.EnteredPassword : null;
     }
 
@@ -755,9 +752,8 @@ public partial class ViewerWindow : Window
         if (_vncDriver != null)
         {
             var key = KeyInterop.KeyFromVirtualKey((int)vkCode);
-            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
-            if (sym.HasValue)
-                _vncDriver.SendKey(sym.Value, !isUp);
+            if (isUp) _vncKeyboard!.Release(key);
+            else _vncKeyboard!.Press(key, Environment.TickCount, isRepeat: false);
         }
         else if (_quadrumClient != null && vkCode is > 0 and <= 0xFF)
         {
@@ -1090,7 +1086,7 @@ public partial class ViewerWindow : Window
         else if (_quadrumClient != null)
         {
             var (rx, ry) = MapPointer(e);
-            _quadrumClient.SendMouse("move", rx, ry);
+            _quadrumClient.SendMouse("move", rx, ry, _remoteWidth, _remoteHeight);
         }
     }
 
@@ -1107,7 +1103,7 @@ public partial class ViewerWindow : Window
         else if (_quadrumClient != null)
         {
             var (rx, ry) = MapPointer(e);
-            _quadrumClient.SendMouse("down", rx, ry, MapQuadrumMouseButton(e.ChangedButton));
+            _quadrumClient.SendMouse("down", rx, ry, _remoteWidth, _remoteHeight, MapQuadrumMouseButton(e.ChangedButton));
             e.Handled = true;
         }
     }
@@ -1124,7 +1120,7 @@ public partial class ViewerWindow : Window
         else if (_quadrumClient != null)
         {
             var (rx, ry) = MapPointer(e);
-            _quadrumClient.SendMouse("up", rx, ry, MapQuadrumMouseButton(e.ChangedButton));
+            _quadrumClient.SendMouse("up", rx, ry, _remoteWidth, _remoteHeight, MapQuadrumMouseButton(e.ChangedButton));
             e.Handled = true;
         }
     }
@@ -1144,14 +1140,21 @@ public partial class ViewerWindow : Window
         else if (_quadrumClient != null)
         {
             var (rx, ry) = MapPointer(e);
-            _quadrumClient.SendMouse("wheel", rx, ry, wheelDelta: e.Delta);
+            _quadrumClient.SendMouse("wheel", rx, ry, _remoteWidth, _remoteHeight, wheelDelta: e.Delta);
             e.Handled = true;
         }
     }
 
+    private static Key ActualKey(KeyEventArgs e) => e.Key switch
+    {
+        Key.System => e.SystemKey,
+        Key.DeadCharProcessed => e.DeadCharProcessedKey,
+        _ => e.Key,
+    };
+
     private void Viewport_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        Key key = ActualKey(e);
 
         // 2564A: Ctrl+Alt+Home releases full screen / reveals Roda's bars and keys
         if (key == Key.Home &&
@@ -1174,12 +1177,7 @@ public partial class ViewerWindow : Window
 
         if (_vncDriver != null)
         {
-            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
-            if (sym.HasValue)
-            {
-                _vncDriver.SendKey(sym.Value, true);
-                e.Handled = true;
-            }
+            e.Handled = _vncKeyboard!.Press(key, e.Timestamp, e.IsRepeat);
         }
         else if (_quadrumClient != null)
         {
@@ -1194,18 +1192,13 @@ public partial class ViewerWindow : Window
 
     private void Viewport_PreviewKeyUp(object sender, KeyEventArgs e)
     {
-        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        Key key = ActualKey(e);
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
 
         if (_vncDriver != null)
         {
-            var sym = VncKeyMapper.FromWpfKey(key, Keyboard.Modifiers);
-            if (sym.HasValue)
-            {
-                _vncDriver.SendKey(sym.Value, false);
-                e.Handled = true;
-            }
+            e.Handled = _vncKeyboard!.Release(key);
         }
         else if (_quadrumClient != null)
         {
@@ -1224,14 +1217,13 @@ public partial class ViewerWindow : Window
 
         if (_vncDriver != null)
         {
-            foreach (char ch in e.Text)
+            // Only text that no single key sent, such as an accent and a letter combined
+            if (_vncDriver.SendsKeyPositions) return;
+            foreach (char ch in e.Text.Where(c => c >= 0x20))
             {
-                if (ch >= 0x80)
-                {
-                    var sym = VncKeyMapper.FromChar(ch);
-                    _vncDriver.SendKey(sym, true);
-                    _vncDriver.SendKey(sym, false);
-                }
+                var sym = VncKeyMapper.FromChar(ch);
+                _vncDriver.SendKey(sym, 0, true);
+                _vncDriver.SendKey(sym, 0, false);
             }
         }
         else if (_quadrumClient != null)

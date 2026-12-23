@@ -50,6 +50,10 @@ public static class DisplayMath
         return (rx, ry);
     }
 
+    /// <summary>Moves a pixel position from a picture <paramref name="fromSize"/> pixels long to one of <paramref name="toSize"/>.</summary>
+    public static int ScalePixel(int value, int fromSize, int toSize) =>
+        fromSize <= 1 ? value : (int)Math.Round((double)value * (toSize - 1) / (fromSize - 1));
+
     /// <summary>Aligns capture dimensions down to even pixel counts >= 64x64 for H.264/HEVC NV12 encoders.</summary>
     public static (int Width, int Height) AlignEvenVideoSize(int width, int height, int maxLongEdge = 1920)
     {

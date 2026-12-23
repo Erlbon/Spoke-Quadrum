@@ -118,6 +118,14 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
+    public void DisplayMath_ScalesAPictureClickToTheRealScreen()
+    {
+        Assert.Equal(3839, DisplayMath.ScalePixel(1919, fromSize: 1920, toSize: 3840));
+        Assert.Equal(0, DisplayMath.ScalePixel(0, 1920, 3840));
+        Assert.Equal(700, DisplayMath.ScalePixel(700, fromSize: 0, toSize: 3840)); // an older viewer sends no size
+    }
+
+    [Fact]
     public void DisplayMath_AlignsEvenDimensions()
     {
         var (w, h) = DisplayMath.AlignEvenVideoSize(2561, 1441, maxLongEdge: 1280);
