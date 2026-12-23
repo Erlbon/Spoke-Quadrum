@@ -51,8 +51,7 @@ public sealed class VncSessionDriver : IDisposable
         _renderTarget = renderTarget;
         _dispatcher = dispatcher;
         _promptPassword = promptPassword;
-        _client = new VncClient(NullLoggerFactory.Instance, new DefaultImplementation(
-            DefaultImplementation.GetDefaultSecurityTypes,
+        _client = new VncClient(NullLoggerFactory.Instance, new VncImplementation(
             context => DefaultImplementation.GetDefaultMessageTypes(context).Append(new QemuKeyEventMessageType()),
             context => DefaultImplementation.GetDefaultEncodingTypes(context).Append(_qemuKeys = new QemuKeyEventEncodingType())));
     }
@@ -87,7 +86,7 @@ public sealed class VncSessionDriver : IDisposable
         _userClosed = true;
         _reconnect.StopByUser();
         _cts?.Cancel();
-        CloseCurrentConnection();
+        CloseConnection(_connection);
     }
 
     public void SendPointer(int x, int y, MouseButtons buttons)
@@ -172,11 +171,15 @@ public sealed class VncSessionDriver : IDisposable
                 using (ct.Register(() => dropTcs.TrySetCanceled()))
                 {
                     try { await dropTcs.Task.ConfigureAwait(false); }
-                    catch (OperationCanceledException) { break; }
+                    catch (OperationCanceledException)
+                    {
+                        CloseConnection(conn); // it may have come up just after the user closed the session
+                        break;
+                    }
                 }
 
                 conn.PropertyChanged -= OnPropChanged;
-                CloseCurrentConnection();
+                CloseConnection(conn);
 
                 if (_userClosed || ct.IsCancellationRequested) break;
             }
@@ -244,12 +247,11 @@ public sealed class VncSessionDriver : IDisposable
         return entered;
     }
 
-    private void CloseCurrentConnection()
+    private void CloseConnection(RfbConnection? conn)
     {
-        var conn = Interlocked.Exchange(ref _connection, null);
-        if (conn == null) return;
-        try { conn.CloseAsync().Wait(500); } catch { }
-        try { conn.Dispose(); } catch { }
+        if (conn == null || Interlocked.CompareExchange(ref _connection, null, conn) != conn) return;
+        // Not Dispose: when the server hangs up at the same moment, the library then ends the process.
+        conn.CloseAsync().GetAwaiter().GetResult();
     }
 
     public void Dispose()
@@ -258,7 +260,7 @@ public sealed class VncSessionDriver : IDisposable
         _disposed = true;
         _userClosed = true;
         _cts?.Cancel();
-        CloseCurrentConnection();
+        CloseConnection(_connection);
         _cts?.Dispose();
     }
 
