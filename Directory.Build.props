@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
     <Company>Spoke-Quadrum</Company>
     <Product>Spoke-Quadrum</Product>
     <Copyright>Copyright 2026 the Spoke-Quadrum contributors</Copyright>
