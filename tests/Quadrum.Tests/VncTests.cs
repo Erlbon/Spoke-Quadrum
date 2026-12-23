@@ -7,6 +7,12 @@ using System.Runtime.InteropServices;
 using System.Windows.Input;
 using System.Windows.Threading;
 using MarcusW.VncClient;
+using MarcusW.VncClient.Protocol;
+using MarcusW.VncClient.Protocol.Implementation;
+using MarcusW.VncClient.Protocol.Implementation.Services.Transports;
+using MarcusW.VncClient.Protocol.SecurityTypes;
+using MarcusW.VncClient.Security;
+using Microsoft.Extensions.Logging.Abstractions;
 using Quadrum.Core;
 using Quadrum.Vnc;
 using Xunit;
@@ -110,6 +116,47 @@ public sealed class VncTests
         Assert.Equal(QuadrumExitCodes.ConnectFailed, await ended.Task.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 
+    [Fact]
+    public async Task Driver_ClosesWhileTheServerStaysSilent()
+    {
+        using var server = new SmallVncServer(refusals: 0);
+        using var ui = new UiThread();
+        using var target = new VncRenderTarget(ui.Dispatcher);
+        var driver = new VncSessionDriver(
+            new SessionLaunchOptions { Host = "127.0.0.1", Port = server.Port }, target, ui.Dispatcher, _ => "made-up");
+        driver.Start();
+        Assert.True(SpinWait.SpinUntil(() => driver.SendsKeyPositions, 10_000), "The driver did not connect.");
+
+        await Task.Run(driver.Dispose).WaitAsync(TimeSpan.FromSeconds(3));
+        await server.ClientLeft.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>With the library's own sender this ends the whole process.</summary>
+    [Fact]
+    public async Task Connection_StopsItsIdleSenderWithoutEndingTheProcess()
+    {
+        using var server = new SmallVncServer(refusals: 0);
+        RfbConnectionContext? context = null;
+        var client = new VncClient(NullLoggerFactory.Instance, new VncImplementation(
+            c => DefaultImplementation.GetDefaultMessageTypes(context = c), DefaultImplementation.GetDefaultEncodingTypes));
+        var connection = await client.ConnectAsync(new ConnectParameters
+        {
+            TransportParameters = new TcpTransportParameters { Host = "127.0.0.1", Port = server.Port },
+            AuthenticationHandler = new MadeUpPassword(),
+        });
+
+        await context!.MessageSender!.StopSendLoopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    private sealed class MadeUpPassword : IAuthenticationHandler
+    {
+        public Task<TInput> ProvideAuthenticationInputAsync<TInput>(
+            RfbConnection connection, ISecurityType securityType, IAuthenticationInputRequest<TInput> request)
+            where TInput : class, IAuthenticationInput
+            => Task.FromResult((TInput)(object)new PasswordAuthenticationInput("made-up"));
+    }
+
     private sealed class UiThread : IDisposable
     {
         public Dispatcher Dispatcher { get; }
@@ -131,11 +178,13 @@ public sealed class VncTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly TaskCompletionSource<byte[]> _keyMessage = new();
+        private readonly TaskCompletionSource _clientLeft = new();
         private int _refusals;
         private volatile TcpClient? _current;
 
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public Task<byte[]> KeyMessage => _keyMessage.Task;
+        public Task ClientLeft => _clientLeft.Task;
 
         public SmallVncServer(int refusals)
         {
@@ -148,7 +197,7 @@ public sealed class VncTests
                     using var client = await _listener.AcceptTcpClientAsync();
                     _current = client;
                     try { Serve(client.GetStream()); }
-                    catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                    catch (Exception ex) when (ex is IOException or ObjectDisposedException) { _clientLeft.TrySetResult(); }
                 }
             });
         }
@@ -193,7 +242,7 @@ public sealed class VncTests
             }
         }
 
-        /// <summary>Hangs up as well: the VNC library cannot close a connection while the server stays silent.</summary>
+        /// <summary>Hangs up as well.</summary>
         public void Dispose()
         {
             _listener.Stop();
