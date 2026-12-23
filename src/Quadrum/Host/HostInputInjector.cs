@@ -22,6 +22,8 @@ public sealed class HostInputInjector : IDisposable
     private const uint MOUSEEVENTF_RIGHTUP = 0x0010;
     private const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
+    private const uint MOUSEEVENTF_XDOWN = 0x0080;
+    private const uint MOUSEEVENTF_XUP = 0x0100;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const uint KEYEVENTF_KEYUP = 0x0002;
@@ -124,22 +126,26 @@ public sealed class HostInputInjector : IDisposable
         SyncInputDesktop(force: true);
         foreach (ushort key in keys)
         {
-            uint buttonUp = key switch
-            {
-                HeldInputs.LeftButton => MOUSEEVENTF_LEFTUP,
-                HeldInputs.RightButton => MOUSEEVENTF_RIGHTUP,
-                HeldInputs.MiddleButton => MOUSEEVENTF_MIDDLEUP,
-                _ => 0,
-            };
+            var (_, buttonUp, data) = ButtonEvents(key);
             if (buttonUp == 0)
             {
                 SendVk(key, false);
                 continue;
             }
-            var inp = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = buttonUp } } };
+            var inp = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { mouseData = data, dwFlags = buttonUp } } };
             SendInput(1, [inp], Marshal.SizeOf<INPUT>());
         }
     }
+
+    private static (uint Down, uint Up, uint Data) ButtonEvents(ushort button) => button switch
+    {
+        HeldInputs.LeftButton => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
+        HeldInputs.RightButton => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
+        HeldInputs.MiddleButton => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
+        HeldInputs.BackButton => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 1),
+        HeldInputs.ForwardButton => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, 2),
+        _ => default,
+    };
 
     private unsafe void SyncInputDesktop(bool force)
     {
@@ -212,10 +218,10 @@ public sealed class HostInputInjector : IDisposable
         switch (msg.MouseAction)
         {
             case "down":
-                flags |= msg.Button == 1 ? MOUSEEVENTF_RIGHTDOWN : msg.Button == 2 ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN;
-                break;
             case "up":
-                flags |= msg.Button == 1 ? MOUSEEVENTF_RIGHTUP : msg.Button == 2 ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP;
+                var button = ButtonEvents(HeldInputs.KeyOf(msg));
+                flags |= HeldInputs.IsPress(msg) ? button.Down : button.Up;
+                data = button.Data;
                 break;
             case "wheel":
                 flags |= MOUSEEVENTF_WHEEL;

@@ -277,10 +277,11 @@ public static class QuadrumWebViewerPage
       y: Math.max(0, Math.min(remoteH - 1, Math.round((e.clientY - r.top) * remoteH / r.height)))
     };
   }
-  const hostButton = [0, 2, 1]; // browsers count left, middle, right; the host left, right, middle
+  const hostButton = [0, 2, 1, 3, 4]; // browsers count left, middle, right; the host left, right, middle
   canvas.addEventListener('mousemove', e => { const p = mapCoords(e); if (p) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'move', x: p.x, y: p.y, width: remoteW, height: remoteH }); });
-  canvas.addEventListener('mousedown', e => { canvas.focus(); const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'down', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
-  canvas.addEventListener('mouseup', e => { const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'up', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
+  canvas.addEventListener('mousedown', e => { if (e.button > 2) e.preventDefault(); canvas.focus(); const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'down', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
+  canvas.addEventListener('mouseup', e => { if (e.button > 2) e.preventDefault(); // back would leave this page
+    const p = mapCoords(e); if (p && e.button in hostButton) sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'up', x: p.x, y: p.y, width: remoteW, height: remoteH, button: hostButton[e.button] }); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { const p = mapCoords(e); if (p) { e.preventDefault(); sendJson({ type: 'mouse', windowId: activeWin, mouseAction: 'wheel', x: p.x, y: p.y, width: remoteW, height: remoteH, wheelDelta: e.deltaY < 0 ? 120 : -120 }); } }, { passive: false });
   const heldKeys = new Set();

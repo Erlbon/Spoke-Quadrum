@@ -94,9 +94,10 @@ public sealed class HostSecurityTests
         held.Track(first, Key(0x43, false));
         held.Track(first, Mouse("down", 1));
         held.Track(first, Mouse("move", 0));
+        held.Track(first, Mouse("down", 3));
         held.Track(second, Key(0x10, true));
 
-        Assert.Equal([(ushort)0x11, HeldInputs.RightButton], held.TakeAll(first).Order().Reverse());
+        Assert.Equal([(ushort)0x11, HeldInputs.BackButton, HeldInputs.RightButton], held.TakeAll(first).Order().Reverse());
         Assert.Empty(held.TakeAll(first));
         Assert.Equal([(ushort)0x10], held.TakeAll());
     }

@@ -1071,6 +1071,8 @@ public partial class ViewerWindow : Window
     {
         MouseButton.Right => 1,
         MouseButton.Middle => 2,
+        MouseButton.XButton1 => 3,
+        MouseButton.XButton2 => 4,
         _ => 0,
     };
 

@@ -41,7 +41,7 @@ public sealed class ControlMessage
     public int Width { get; set; }           // "resize": the new size; "mouse": size of the picture X and Y refer to
     public int Height { get; set; }
     public string? MouseAction { get; set; } // "move", "down", "up", "wheel"
-    public int Button { get; set; }          // 0=left, 1=right, 2=middle
+    public int Button { get; set; }          // 0=left, 1=right, 2=middle, 3=back, 4=forward
     public int WheelDelta { get; set; }
 
     public ushort VirtualKey { get; set; }
