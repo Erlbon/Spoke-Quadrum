@@ -17,6 +17,13 @@ dotnet test
 
 The tests need Windows, because they use WPF.
 
+## Make a release
+
+1. Set the version in `Directory.Build.props`.
+2. Write the release notes in `docs/release-notes/<version>.md`.
+3. Open a pull request. GitHub tests, packs and starts the program on Windows.
+4. Merge it. GitHub does the same again and then publishes the release. If a test fails, it publishes nothing.
+
 ## The parts
 
 Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Metal Light and Dark themes: corners cut at
