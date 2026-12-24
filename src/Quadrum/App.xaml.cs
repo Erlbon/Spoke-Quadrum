@@ -1,5 +1,7 @@
+using System.Net.Sockets;
 using System.Windows;
 using Quadrum.Core;
+using Quadrum.Host;
 using Quadrum.UI;
 
 namespace Quadrum;
@@ -26,9 +28,20 @@ public partial class App : Application
             Source = new Uri(themeUri, UriKind.Relative),
         });
 
-        Window win = _options.RunMode == QuadrumRunMode.Host
-            ? new HostStatusWindow(_options)
-            : new ViewerWindow(_options);
+        Window win;
+        try
+        {
+            win = _options.RunMode == QuadrumRunMode.Host
+                ? new HostStatusWindow(_options)
+                : new ViewerWindow(_options);
+        }
+        catch (SocketException ex) when (_options.RunMode == QuadrumRunMode.Host)
+        {
+            MessageBox.Show(QuadrumHostServer.PortErrorText(_options.Port, ex), "Spoke-Quadrum", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ExitCode = QuadrumExitCodes.ConnectFailed;
+            Shutdown();
+            return;
+        }
         MainWindow = win;
         win.Closed += (_, _) =>
         {

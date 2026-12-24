@@ -247,6 +247,8 @@ public static class QuadrumWebViewerPage
           opt.textContent = w.processName ? `${w.title} (${w.processName})` : w.title;
           appSelect.appendChild(opt);
         });
+      } else if (msg.type === 'shortcut_refused') {
+        alert(msg.reason);
       }
     };
     ws.onclose = () => {

@@ -40,7 +40,8 @@ After 5 wrong PINs, Quadrum refuses that address for 30 seconds. The time double
 The window shows who connected last. It does not show who is still connected.
 
 This way of sharing cannot show or control the lock screen, administrator questions (UAC), or programs that run as
-administrator. Ctrl+Alt+Del also does nothing here.
+administrator. Windows accepts Ctrl+Alt+Del only from the service, so it does not work here. If the other person sends it,
+they see a message that says this.
 
 ### Which networks can reach your PC
 
@@ -53,11 +54,27 @@ Quadrum listens on all the networks that your PC is on, not only on the one you 
 
 Change the first port with `--port`. The port for the browser is then one higher.
 
+If another program already uses the first port, Quadrum shows a message with the number of the port, and does not share the
+PC. If you change nothing, the service and the window use the same port. If the service runs on this PC, give the window another port, for example
+`--host-mode --port 39491`.
+
 > [!WARNING]
 > Do not forward these ports in your router, and do not share on a public Wi-Fi. Only the PIN then stands between a stranger
 > and your PC. Use Tailscale or another VPN. To undo it, remove the port from the router and press **Stop sharing**.
 
 Quadrum connects directly. It uses no server on the internet.
+
+### What the PIN protects, and what it does not
+
+- Quadrum refuses a person who does not have the PIN.
+- Quadrum on the other computer never sends the PIN. It sends a proof that is made from the PIN and the certificate it sees.
+  A computer in between has another certificate, so it cannot use that proof to connect to your PC.
+- **In a browser, the PIN does not protect against a computer in between.** That computer can change the page, read the PIN
+  and control your PC. Only the check of the fingerprint in the browser protects you.
+- The PIN does not prove which computer answers. A wrong computer can accept any PIN, show a false screen and read what the
+  other person types. Only the check of the fingerprint shows this.
+- A computer that gets a proof can try many PINs against it. The PINs that Quadrum makes are too long for this. If you
+  choose the PIN of the service yourself, use at least 12 random characters.
 
 ## Let someone connect with a browser
 
@@ -99,6 +116,9 @@ in Windows (SYSTEM).
 5. Open `C:\ProgramData\Spoke-Quadrum\Logs\service.log` as administrator to find the fingerprint.
 
 These commands show nothing in the terminal. If the service does not start, read the log.
+
+To change the port, change the number after `HostPort` in `host-config.json`. Then stop the service and start it again. The
+other person must connect to the same port.
 
 The PIN in `host-config.json` is not encrypted, and it stays the same. Only administrators can open the folder. The browser
 viewer is not available with the service.

@@ -42,7 +42,15 @@ public sealed class HostStatusWindow : Window
         _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
         _server.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
-        _server.Start();
+        try
+        {
+            _server.Start();
+        }
+        catch
+        {
+            _server.Dispose();
+            throw;
+        }
 
         var root = new StackPanel { Margin = new Thickness(18) };
         root.Children.Add(new TextBlock

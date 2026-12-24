@@ -29,6 +29,7 @@ public sealed class QuadrumPeerClient : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _readTask;
     private TaskCompletionSource<List<RemoteWindowSummary>>? _pendingWindowList;
+    private volatile bool _awaitsCtrlAltDel; // the host may only refuse what the user asked for
     private bool _disposed;
 
     public string RemoteHostName { get; private set; } = "";
@@ -36,6 +37,9 @@ public sealed class QuadrumPeerClient : IDisposable
     public bool IsAudioMuted => _audio.IsMuted;
 
     public event Action<string>? Disconnected;
+
+    /// <summary>The host did not pass on a shortcut. The text says why.</summary>
+    public event Action<string>? ShortcutRefused;
 
     public QuadrumPeerClient(TrustedHostStore trustStore, VideoDisplayRenderer renderer)
     {
@@ -237,8 +241,11 @@ public sealed class QuadrumPeerClient : IDisposable
     public void SendResize(int width, int height) =>
         SendControlFireAndForget(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
 
-    public void SendShortcut(RemoteShortcut shortcut) =>
+    public void SendShortcut(RemoteShortcut shortcut)
+    {
+        if (shortcut == RemoteShortcut.CtrlAltDel) _awaitsCtrlAltDel = true;
         SendControlFireAndForget(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
+    }
 
     public void RequestKeyframe() =>
         SendControlFireAndForget(new ControlMessage { Type = "request_keyframe", WindowId = ActiveWindowId });
@@ -272,6 +279,11 @@ public sealed class QuadrumPeerClient : IDisposable
                         var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
                         if (msg?.Type == "window_list")
                             _pendingWindowList?.TrySetResult(msg.Windows ?? []);
+                        else if (msg?.Type == "shortcut_refused" && _awaitsCtrlAltDel && !string.IsNullOrWhiteSpace(msg.Reason))
+                        {
+                            _awaitsCtrlAltDel = false;
+                            ShortcutRefused?.Invoke(msg.Reason);
+                        }
                         break;
                 }
             }

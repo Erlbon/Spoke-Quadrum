@@ -340,7 +340,9 @@ public static class SessionLaunchParser
 
         if (opts.RunMode != QuadrumRunMode.Viewer)
         {
-            if (!sawPort) opts.Port = SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
+            // The service's host takes its port from HostPort in host-config.json, unless --port is given.
+            if (!sawPort)
+                opts.Port = opts.RunMode == QuadrumRunMode.ServiceHost ? 0 : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
             return (opts, null);
         }
 
