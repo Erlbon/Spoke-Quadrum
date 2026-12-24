@@ -1,4 +1,6 @@
+using System.IO;
 using Quadrum.Core;
+using Quadrum.Service;
 using Xunit;
 
 namespace Quadrum.Tests;
@@ -341,6 +343,27 @@ public sealed class CoreLogicTests
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkTab, isUp: false, captureSystemKeys: true));
         uint[] drained = logic.ResetAndDrainForwardedKeys();
         Assert.Equal([FullscreenKeyInterceptLogic.VkTab], drained);
+    }
+
+    [Fact]
+    public void ADamagedHostConfigIsKeptBesideTheNewOne()
+    {
+        string dir = Directory.CreateTempSubdirectory("quadrum-tests-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "host-config.json");
+            const string damaged = """{ "HostPort": 39491 "HostPin": "my-own-pin-123" }""";
+            File.WriteAllText(path, damaged);
+
+            var made = QuadrumHostConfigStore.LoadOrCreate(path);
+
+            Assert.Equal(damaged, File.ReadAllText(path + ".bad"));
+            Assert.Equal(made.HostPin, QuadrumHostConfigStore.LoadOrCreate(path).HostPin);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Theory]
