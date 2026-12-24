@@ -27,7 +27,7 @@ public static class Program
             case QuadrumRunMode.ServiceHost:
                 return QuadrumServiceHostWorker.Run(options);
             case QuadrumRunMode.InstallService:
-                return QuadrumServiceManager.RunCliInstall();
+                return QuadrumServiceManager.RunCliInstall(options.Port);
             case QuadrumRunMode.UninstallService:
                 return QuadrumServiceManager.RunCliUninstall();
             case QuadrumRunMode.StartService:

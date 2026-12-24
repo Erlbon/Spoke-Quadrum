@@ -146,7 +146,8 @@ public static class QuadrumServiceManager
         }
     }
 
-    public static bool InstallOrUpdateAndStart(string? exePath, out string? errorMessage)
+    /// <summary>Installs the service and starts it. <paramref name="port"/> is saved in host-config.json; 0 keeps the port there.</summary>
+    public static bool InstallOrUpdateAndStart(string? exePath, int port, out string? errorMessage)
     {
         errorMessage = null;
         string resolvedExe = !string.IsNullOrWhiteSpace(exePath)
@@ -170,6 +171,21 @@ public static class QuadrumServiceManager
 
         if (!EnsureProtectedServiceInstallDirectory(resolvedExe, out errorMessage))
             return false;
+
+        if (port != 0)
+        {
+            try
+            {
+                // A service that runs already reads the file only when it starts.
+                if (QuadrumHostConfigStore.SetPort(QuadrumServiceConstants.HostConfigPath, port) && !StopService(9000, out errorMessage))
+                    return false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                errorMessage = $"Could not save port {port} in {QuadrumServiceConstants.HostConfigPath}: {ex.Message}";
+                return false;
+            }
+        }
 
         EnsureSoftwareSasPolicyEnabled();
 
@@ -396,9 +412,9 @@ public static class QuadrumServiceManager
         }
     }
 
-    public static int RunCliInstall()
+    public static int RunCliInstall(int port)
     {
-        bool ok = InstallOrUpdateAndStart(Environment.ProcessPath, out string? err);
+        bool ok = InstallOrUpdateAndStart(Environment.ProcessPath, port, out string? err);
         QuadrumServiceConstants.AppendLog(ok ? "CLI --install-service succeeded." : $"CLI --install-service failed: {err}");
         if (!ok) Console.Error.WriteLine(err);
         return ok ? 0 : 1;
