@@ -75,7 +75,7 @@ public sealed class CertTrustDialog : Window
             });
             root.Children.Add(new TextBlock
             {
-                Text = "Check this certificate fingerprint against the host before trusting it. Quadrum will warn you if it ever changes.",
+                Text = "Compare this fingerprint with the one that the other computer shows. Trust it only if they are the same. Quadrum warns you if it changes later.",
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 12,
                 Margin = new Thickness(0, 0, 0, 10),

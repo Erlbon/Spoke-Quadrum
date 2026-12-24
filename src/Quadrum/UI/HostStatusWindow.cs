@@ -54,7 +54,8 @@ public sealed class HostStatusWindow : Window
         });
         root.Children.Add(new TextBlock
         {
-            Text = "Direct connections only — no public relay or coordination server is contacted.",
+            Text = "Anyone with the access PIN can see and control this computer. Connections are direct: Quadrum uses no server on the internet.",
+            TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 12),
         });

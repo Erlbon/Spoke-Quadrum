@@ -1,0 +1,152 @@
+# Connect to another computer
+
+Back to the [README](../README.md).
+
+Roda starts Quadrum with the right settings. On this page you see how to do the same with commands, and what each kind of
+session does with your data.
+
+## Start a session
+
+Open a terminal in the folder of `Quadrum.exe`. These are examples:
+
+```powershell
+.\Quadrum.exe --protocol rdp     --host 192.168.1.20
+.\Quadrum.exe --protocol vnc     --host 192.168.1.21
+.\Quadrum.exe --protocol quadrum --host 192.168.1.22
+.\Quadrum.exe --protocol ssh     --host server --user anna
+.\Quadrum.exe --protocol wsl     --distro Ubuntu
+```
+
+| Protocol | Port, if you do not give one | Is the connection encrypted? |
+|---|---|---|
+| `rdp` | 3389 | Yes |
+| `vnc` | 5900 | **No** |
+| `quadrum` | 39481 | Yes, with TLS |
+| `ssh` | 22 | Yes |
+| `wsl` | None: it stays on your PC | Not needed |
+
+## In the session window
+
+The buttons are in the strip at the top. Hold the mouse on a button to see its name.
+
+| Button | What it does |
+|---|---|
+| **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. Only for `quadrum` |
+| **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
+| **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |
+| **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del |
+| **Scale** | Fits the picture to the window, or shows it in its actual size |
+| **Full screen** | Fills the screen. The Windows keys then go to the other computer |
+| **Disconnect** | Closes the session |
+
+Move the mouse to the top edge, or press **Ctrl+Alt+Home**, to see the strip in full screen.
+
+If the connection stops, the last picture stays and goes dark. Quadrum tries again for 2 minutes. Press
+**Reconnect now** to try at once, or **Stop** to give up.
+
+## Make sure that it is the right computer
+
+### Quadrum
+
+The first time you connect, Quadrum shows the fingerprint of the other computer. The other computer shows the same
+fingerprint in its host window.
+
+> [!WARNING]
+> Compare the two fingerprints before you press **Trust this computer**. If they are not the same, press **Cancel**: another
+> computer can be between you and the right one. It can then see and control the session.
+
+Quadrum saves your answer in the file `trusted-hosts.json`. It then connects without this question.
+
+If the fingerprint changes later, a red warning opens. This occurs when Windows or Quadrum was installed again, or when
+someone intercepts the connection. Press **Trust the new one** only when you know the reason and the new fingerprint is
+correct. To forget all the computers you trusted, delete `trusted-hosts.json` while no Quadrum session is open.
+
+The file is in `%LOCALAPPDATA%\Spoke-Quadrum`, or in the folder that you give with `--config-dir`.
+
+### Remote Desktop (RDP)
+
+Windows warns you when it cannot verify the other computer. You can continue after the warning. Continue only on a network
+that you trust. Quadrum uses Network Level Authentication when the server has it, but it also connects to servers without it.
+
+### VNC
+
+> [!WARNING]
+> Use VNC only on a network that you trust, or through a VPN. The session is not encrypted, and VNC does not prove which
+> computer answers. Others on the network can see the screen and what you type.
+
+### SSH
+
+Quadrum starts the `ssh.exe` of Windows. The check of the other computer, the keys and the settings are those of `ssh.exe`,
+in the folder `.ssh` of your user profile.
+
+## Where your passwords are
+
+| Session | What happens to the password |
+|---|---|
+| VNC password, Quadrum PIN | Quadrum asks for it and keeps it in memory for the session. It does not save it |
+| RDP | Windows asks for it in its own window. If you choose to save it there, Windows keeps it, not Quadrum |
+| SSH | `ssh.exe` asks for it in the terminal. Quadrum does not save it |
+
+There is no option for a password on the command line. Other programs on your PC can read a command line.
+
+## What the other computer gets from yours
+
+This is for RDP sessions. These are the settings if you change nothing:
+
+| Part of your PC | Shared? | What the other computer can do with it |
+|---|---|---|
+| Clipboard | **Yes** | Read what you copy, and put things on your clipboard |
+| Sound | **Yes** | Play its sound on your PC |
+| Microphone and camera | No | Hear and see you |
+| Printers | No | Print on your printers |
+| Smart cards and USB devices | No | Use them |
+| Drives | No | Read, change and delete files on each drive that you share |
+
+> [!WARNING]
+> Share a drive only with a computer that you trust. A program or a person there can read, change and delete your files, with
+> the same rights as you. Quadrum keeps no copy, so you need a backup of your own.
+
+> [!WARNING]
+> Do not leave a password on your clipboard when you connect to a computer that you do not trust. The other computer can read
+> your clipboard, and Quadrum does not ask you first. To replace the password, copy another text before you connect.
+
+You change these settings in Roda, for each computer. The command line has no options for them. They come from the session
+file that Roda writes.
+
+VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session does not share the clipboard.
+
+## All the options
+
+| Option | What it does |
+|---|---|
+| `--protocol <name>` | `rdp`, `vnc`, `quadrum`, `ssh` or `wsl`. Without it: `vnc` |
+| `--host <name>` | The name or address of the other computer |
+| `--port <number>` | The port |
+| `--user <name>` | The user name. `--username` is the same |
+| `--title <text>` | The title of the window |
+| `--theme <name>` | `metal-light` or `dark` |
+| `--scale <name>` | `fit` or `actual` |
+| `--fullscreen` | Starts in full screen |
+| `--screens <which>` | The screens for full screen: `this`, `all`, or numbers such as `0,2` |
+| `--single-app` | Shows one window of the other computer, as if it were a program on your PC |
+| `--window-id <number>` | Which window to show |
+| `--rd-gateway <name>` | The RD Gateway for an RDP session |
+| `--rd-gateway-user <name>` | The user name for that gateway |
+| `--ssh-jump <name>` | An SSH server to go through. `--jump-host` is the same |
+| `--distro <name>` | The Linux in WSL. `--wsl-distro` is the same |
+| `--workdir <folder>` | The folder where the terminal starts. `--cwd` is the same |
+| `--config-dir <folder>` | The folder for the settings of Quadrum |
+| `--session-file <file>` | Reads the options from a JSON file |
+| `--delete-session-file` | Deletes that JSON file after Quadrum has read it. Quadrum cannot get it back |
+
+[Share this PC](SHARE-THIS-PC.md) has the options for the other direction. The options that only Roda uses are in
+[Quadrum for developers](DEVELOPING.md#options-for-roda).
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | The session ended as usual |
+| 1 | An option is wrong |
+| 2 | The connection stopped and did not come back |
+| 3 | Quadrum could not connect |
