@@ -141,6 +141,20 @@ public static class QuadrumHostConfigStore
         return cfg;
     }
 
+    /// <summary>Saves the port and keeps the PIN. Returns true if the port changed.</summary>
+    /// <exception cref="IOException">The file could not be read or written. An existing file is then left as it is.</exception>
+    public static bool SetPort(string path, int port)
+    {
+        // LoadOrCreate goes on with a new PIN when it cannot read the file. That PIN must not replace the user's.
+        if (File.Exists(path)) File.ReadAllText(path);
+        var cfg = LoadOrCreate(path);
+        if (cfg.HostPort == port) return false;
+        cfg.HostPort = port;
+        Save(path, cfg);
+        if (LoadOrCreate(path).HostPort != port) throw new IOException("the file could not be written.");
+        return true;
+    }
+
     public static void Save(string path, QuadrumHostConfig cfg)
     {
         try

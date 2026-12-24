@@ -186,6 +186,10 @@ public sealed class CoreLogicTests
         Assert.Equal(0, worker!.Port);
         var (workerWithPort, _) = SessionLaunchParser.Parse(["--service-host", "--port", "40000"]);
         Assert.Equal(40000, workerWithPort!.Port);
+
+        // The same for the installation: without --port, the port in the file stays
+        Assert.Equal(0, SessionLaunchParser.Parse(["--install-service"]).Options!.Port);
+        Assert.Equal(40000, SessionLaunchParser.Parse(["--install-service", "--port", "40000"]).Options!.Port);
     }
 
     [Fact]
@@ -343,6 +347,33 @@ public sealed class CoreLogicTests
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkTab, isUp: false, captureSystemKeys: true));
         uint[] drained = logic.ResetAndDrainForwardedKeys();
         Assert.Equal([FullscreenKeyInterceptLogic.VkTab], drained);
+    }
+
+    [Fact]
+    public void ANewPortKeepsThePin()
+    {
+        string dir = Directory.CreateTempSubdirectory("quadrum-tests-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "host-config.json");
+            Assert.True(QuadrumHostConfigStore.SetPort(path, 40000)); // no file yet
+            QuadrumHostConfigStore.Save(path, new QuadrumHostConfig { HostPin = "my own pin", HostPort = 40000 });
+
+            Assert.False(QuadrumHostConfigStore.SetPort(path, 40000));
+            Assert.True(QuadrumHostConfigStore.SetPort(path, 40001));
+
+            var cfg = QuadrumHostConfigStore.LoadOrCreate(path);
+            Assert.Equal(40001, cfg.HostPort);
+            Assert.Equal("my own pin", cfg.HostPin);
+
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.ThrowsAny<IOException>(() => QuadrumHostConfigStore.SetPort(path, 40002));
+            Assert.Equal("my own pin", QuadrumHostConfigStore.LoadOrCreate(path).HostPin);
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Fact]

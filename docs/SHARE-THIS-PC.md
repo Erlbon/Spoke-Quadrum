@@ -117,8 +117,8 @@ in Windows (SYSTEM).
 
 These commands show nothing in the terminal. If the service does not start, read the log.
 
-To change the port, change the number after `HostPort` in `host-config.json`. Then stop the service and start it again. The
-other person must connect to the same port.
+The port is 39481. To use another one, add it in step 3, for example `.\Quadrum.exe --install-service --port 40000`. You can
+also do this later: the service starts again with the new port and keeps its PIN. The other person must connect to the same port.
 
 If you make a mistake in the file and Quadrum cannot read it, the service makes a new file with a new PIN. It keeps your file as
 `host-config.json.bad` and writes this in the log.
