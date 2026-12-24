@@ -92,6 +92,7 @@ public static class QuadrumHostConfigStore
     public static QuadrumHostConfig LoadOrCreate(string path)
     {
         QuadrumHostConfig cfg = new();
+        bool mayWrite = true;
         try
         {
             if (File.Exists(path))
@@ -100,8 +101,25 @@ public static class QuadrumHostConfigStore
                 if (loaded != null) cfg = loaded;
             }
         }
-        catch
+        catch (JsonException ex)
         {
+            // Keep the damaged file: the PIN and port that the user chose are still in it.
+            string kept = path + ".bad";
+            try
+            {
+                File.Move(path, kept, overwrite: true);
+                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}). It is kept as {kept}. A new file has a new PIN and the usual port.");
+            }
+            catch (Exception move) when (move is IOException or UnauthorizedAccessException)
+            {
+                mayWrite = false;
+                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}) and was left as it is. This run uses a new PIN and the usual port.");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            mayWrite = false;
+            QuadrumServiceConstants.AppendLog($"host-config.json could not be read ({ex.Message}) and was left as it is. This run uses a new PIN and the usual port.");
         }
 
         bool dirty = false;
@@ -117,7 +135,7 @@ public static class QuadrumHostConfigStore
             dirty = true;
         }
 
-        if (dirty || !File.Exists(path))
+        if (mayWrite && (dirty || !File.Exists(path)))
             Save(path, cfg);
 
         return cfg;

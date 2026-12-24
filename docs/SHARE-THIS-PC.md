@@ -120,6 +120,9 @@ These commands show nothing in the terminal. If the service does not start, read
 To change the port, change the number after `HostPort` in `host-config.json`. Then stop the service and start it again. The
 other person must connect to the same port.
 
+If you make a mistake in the file and Quadrum cannot read it, the service makes a new file with a new PIN. It keeps your file as
+`host-config.json.bad` and writes this in the log.
+
 The PIN in `host-config.json` is not encrypted, and it stays the same. Only administrators can open the folder. The browser
 viewer is not available with the service.
 
