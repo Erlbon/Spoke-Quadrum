@@ -102,6 +102,30 @@ public sealed class LiveQuadrumLoopbackTests
     }
 
     [Fact]
+    public async Task Client_IsToldThatAWindowHostCannotSendCtrlAltDel()
+    {
+        var dir = Directory.CreateTempSubdirectory("quadrum-test-sas-");
+        try
+        {
+            using var server = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: "made-up", configDir: dir.FullName);
+            server.Start();
+            using var renderer = new VideoDisplayRenderer(dispatcher: null);
+            using var client = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(dir.FullName, "client")), renderer);
+            var refused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.ShortcutRefused += reason => refused.TrySetResult(reason);
+            var (ok, err, _) = await client.ConnectAsync("127.0.0.1", server.BoundPort, _ => true, () => "made-up");
+            Assert.True(ok, err);
+
+            client.SendShortcut(Quadrum.Core.RemoteShortcut.CtrlAltDel);
+            Assert.Contains("Ctrl+Alt+Del", await refused.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task QuadrumHostAndClient_EnforcesTrustAndPinAndStreamsLiveH264OverTls13()
     {
         string hostDir = Path.Combine(Path.GetTempPath(), "quadrum-host-" + Guid.NewGuid().ToString("N"));

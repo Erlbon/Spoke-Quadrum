@@ -67,6 +67,24 @@ public sealed class QuadrumHostServer : IDisposable
         _acceptTask = Task.Run(() => AcceptLoopAsync(_cts.Token), _cts.Token);
     }
 
+    /// <summary>What to tell the user when <see cref="Start"/> cannot open the port.</summary>
+    internal static string PortErrorText(int port, SocketException error)
+    {
+        string cause = error.SocketErrorCode switch
+        {
+            SocketError.AddressAlreadyInUse =>
+                $"another program already uses port {port}. It can be the Quadrum service, or another Quadrum window that shares this PC.",
+            SocketError.AccessDenied =>
+                $"Windows does not let it use port {port}. Another program can have the port, or Windows keeps it for itself.",
+            _ => $"it cannot open port {port}: {error.Message}",
+        };
+        int otherPort = port <= 65000 ? port + 10 : port - 10; // the next port is for the browser viewer
+        return $"Quadrum cannot share this PC, because {cause}\n\n"
+            + "Close the other program and try again, or start Quadrum with another port. For example:\n"
+            + $"Quadrum.exe --host-mode --port {otherPort}\n\n"
+            + "The other person must then connect to the same port.";
+    }
+
     private async Task AcceptLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -233,7 +251,10 @@ public sealed class QuadrumHostServer : IDisposable
                         case "text":
                         case "resize":
                         case "shortcut":
-                            _input.Enqueue(ssl, msg);
+                            if (_input.RefusalFor(msg) is { } refusal)
+                                await QuadrumFraming.WriteControlAsync(ssl, writeLock, refusal, ct).ConfigureAwait(false);
+                            else
+                                _input.Enqueue(ssl, msg);
                             break;
                     }
                 }

@@ -34,7 +34,7 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 | **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. Only for `quadrum` |
 | **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
 | **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |
-| **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del |
+| **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del. For `quadrum`, Ctrl + Alt + Del works only when the other computer shares with the [service](SHARE-THIS-PC.md#share-all-the-time-with-a-windows-service) |
 | **Scale** | Fits the picture to the window, or shows it in its actual size |
 | **Full screen** | Fills the screen. The Windows keys then go to the other computer |
 | **Disconnect** | Closes the session |
@@ -53,7 +53,8 @@ fingerprint in its host window.
 
 > [!WARNING]
 > Compare the two fingerprints before you press **Trust this computer**. If they are not the same, press **Cancel**: another
-> computer can be between you and the right one. It can then see and control the session.
+> computer can be between you and the right one. It can then show you a false screen and read what you type. The PIN does
+> not protect you against this.
 
 Quadrum saves your answer in the file `trusted-hosts.json`. It then connects without this question.
 
@@ -149,4 +150,4 @@ VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadr
 | 0 | The session ended as usual |
 | 1 | An option is wrong |
 | 2 | The connection stopped and did not come back |
-| 3 | Quadrum could not connect |
+| 3 | Quadrum could not connect, or could not open the port to share this PC |

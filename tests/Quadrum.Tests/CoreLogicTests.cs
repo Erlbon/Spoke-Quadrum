@@ -178,6 +178,12 @@ public sealed class CoreLogicTests
         var (svc, svcErr) = SessionLaunchParser.Parse(["--service"]);
         Assert.Null(svcErr);
         Assert.Equal(QuadrumRunMode.Service, svc!.RunMode);
+
+        // The service's host has no port of its own here, so that HostPort in host-config.json counts
+        var (worker, _) = SessionLaunchParser.Parse(["--service-host", "--service-events", "x"]);
+        Assert.Equal(0, worker!.Port);
+        var (workerWithPort, _) = SessionLaunchParser.Parse(["--service-host", "--port", "40000"]);
+        Assert.Equal(40000, workerWithPort!.Port);
     }
 
     [Fact]

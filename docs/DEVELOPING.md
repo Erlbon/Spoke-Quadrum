@@ -37,7 +37,11 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 ## Design rules
 
 - **No contact with the maker or others.** There are no public relays, coordination servers or external STUN servers in the code.
-- **The PIN is bound to the connection.** The viewer proves it with HMAC-SHA256 over the TLS channel.
+- **The PIN proof of the Quadrum viewer is bound to the certificate.** It is an HMAC-SHA256, with the PIN as the key, over the
+  nonce of the host and the certificate fingerprint that the viewer saw. A proof made for another certificate fails.
+- **The PIN proof of the browser viewer is not bound.** A page cannot read the certificate of its connection, so the proof has
+  the fixed word `web` in place of the fingerprint. A computer in between also controls the page itself, so a change to the
+  proof cannot fix this. Only the certificate check of the browser protects that connection.
 - **A trusted computer is remembered by its SHA-256 fingerprint.** A changed certificate shows a red warning.
 - **Capture.** The full desktop comes through DXGI, and a single window through `PrintWindow`.
 - **No passwords in a session file or on the command line.**

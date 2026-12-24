@@ -87,6 +87,21 @@ public sealed class HostInputInjector : IDisposable
         _worker.Start();
     }
 
+    /// <summary>The answer for a client that asks for Ctrl+Alt+Del where only the service may send it; otherwise null.</summary>
+    internal ControlMessage? RefusalFor(ControlMessage msg)
+    {
+        if (OnRequestSas != null || msg.Type != "shortcut"
+            || !string.Equals(msg.Shortcut, nameof(RemoteShortcut.CtrlAltDel), StringComparison.OrdinalIgnoreCase))
+            return null;
+        return new ControlMessage
+        {
+            Type = "shortcut_refused",
+            Shortcut = nameof(RemoteShortcut.CtrlAltDel),
+            Reason = "The other computer did not get Ctrl+Alt+Del. Windows accepts it only from the Quadrum service, "
+                + "and that computer shares its screen from a window.",
+        };
+    }
+
     public void Enqueue(object session, ControlMessage msg)
     {
         if (_disposed) return;

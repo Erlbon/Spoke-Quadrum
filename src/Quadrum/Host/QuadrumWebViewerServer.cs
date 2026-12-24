@@ -278,7 +278,10 @@ public sealed class QuadrumWebViewerServer : IDisposable
                     case "text":
                     case "resize":
                     case "shortcut":
-                        _input.Enqueue(ws, msg);
+                        if (_input.RefusalFor(msg) is { } refusal)
+                            await SendJsonAsync(refusal, ct).ConfigureAwait(false);
+                        else
+                            _input.Enqueue(ws, msg);
                         break;
                 }
             }
