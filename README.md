@@ -1,37 +1,72 @@
 # Spoke-Quadrum
 
-Remote desktop and virtual machine viewer Spoke for Roda (`Quadrum.exe`).
+Spoke-Quadrum opens a window on another computer: you see its screen and use your own mouse and keyboard there. It can
+also share your own PC, so that you can control it from another one. It works alone or with
+[Roda](https://github.com/Erlbon/Roda).
 
-Each remote session runs in its own `Quadrum.exe` process (Roda card 2560A), styled with Roda's Metal Light and Dark themes (45° cut corners, double-line ornament, raised pressable buttons).
+## Download
 
-## Slice 1 (cards 2910A–2915A)
+1. Open the [latest release](https://github.com/Erlbon/Spoke-Quadrum/releases/latest).
+2. Download the file `Spoke-Quadrum-<version>-win-x64.zip`.
+3. Extract the zip to a folder of its own. There is no setup program.
 
-- **VNC live sessions** (`MarcusW.VncClient`, MIT) for QEMU consoles (2633A) and VNC computers (2579A).
-- **OpenUU native media core** (`quadrum_media.dll`, MIT, zero external dependencies) + `VideoDisplayRenderer` (H.264/HEVC Media Foundation decode into a WPF `WriteableBitmap`), verified with a local capture-encode-decode loopback driver.
-- **Roda viewer chrome** (2913A): 28 px top strip in windowed mode that auto-tucks in full screen (`Ctrl+Alt+Home` or top borderline, 2564A), single-app seamless badge + `AppUserModelID` mode (2914A), and 2-minute quiet reconnect overlay over the dimmed last frame (2915A, 2565A).
-- **Zero phone-home** (2912A): no hardcoded public relays, coordination servers, or external STUN endpoints.
+The file `SHA256SUMS` on the same page has the checksum of the zip.
 
-## Slice 2 (cards 2561A, 2562A, 2566A, 2575D, 2910A, 2911A, 2912A)
+## What it can do
 
-- **Native RDP viewer** (`--protocol rdp`, `Devolutions.MsRdpEx`, MIT): embeds Windows' RDP ActiveX control directly inside the Roda chrome bar without hooking `mstsc.exe` (2561A), uses NLA when the server supports it and warns when the server's identity can't be verified (2566A), applies per-computer device redirection choices (2562A), dynamically resizes the remote desktop on window/DPI changes (2563A), and forwards Windows keys only in full screen (2564A).
-- **LAN / Tailscale Quadrum host & viewer** (`--protocol quadrum` / `--host-mode`): direct TLS transport (1.3, or 1.2 when either computer runs Windows 10) with channel-bound HMAC-SHA256 PIN auth, persisted SHA-256 certificate trust store (`trusted-hosts.json` in `--config-dir`, by default `%LOCALAPPDATA%\Spoke-Quadrum`) with a red changed-certificate warning dialog (2566A), DXGI full-desktop & `PrintWindow` single-app seamless streaming (`Apps ▾`), and 48 kHz WASAPI loopback AAC-LC audio (`Audio: On / Muted`).
-- **Session-0 Windows Service** (`--install-service`, `--start-service`, `--stop-service`, `--uninstall-service`, `--service`, `--service-host`): MIT port of OpenUU's `NT AUTHORITY\SYSTEM` supervisor for unattended lock-screen (`Winlogon`), UAC secure desktop, and `SendSAS` (`Ctrl+Alt+Del`) support on Windows Home hosts (2575D, 2911A). Installs only from a folder directly in Program Files. Uninstalling also deletes its PIN, certificate and logs, and puts back the Windows `Ctrl+Alt+Del` policy it changed.
+| You want to use | What Quadrum opens |
+|---|---|
+| A Windows PC with Remote Desktop | An RDP session, also through an RD Gateway |
+| A PC with a VNC server, or a QEMU virtual machine | A VNC session |
+| A PC that runs Quadrum | Its full desktop, or one window of it |
+| A computer with an SSH server | A terminal |
+| Linux in WSL on your own PC | A terminal |
 
-## Slice 3 (cards 2563A, 2567A, 2578A, 2912A)
+If the connection stops, Quadrum tries again for 2 minutes. Each session is a program of its own, so one that stops does
+not close the others.
 
-- **Multi-screen display & live cross-DPI resize** (`2563A`): `--screens this|all|<indices>` spans chosen monitors in full screen, configures `UseMultimon`/`SelectedMonitors` on RDP, and follows monitor DPI changes immediately via `OnDpiChanged`.
-- **RD Gateway support** (`2567A`): `--rd-gateway <host>` / `--rd-gateway-user <user>` (or via Roda's session JSON) configures `TransportSettings2` on the native RDP control.
-- **Opt-in zero-install LAN browser viewer** (`2578A`, `2912A`): `--web-port <port>` or the opt-in checkbox in `--host-mode` serves a self-contained HTML5 + WebCodecs H.264 viewer over HTTPS on LAN/Tailscale (the browser warns about the self-signed certificate, so compare its SHA-256 fingerprint with the one in the host window; off by default, zero external URLs or admin rights required).
+## What you need
 
-## Build
+- A PC with 64-bit Windows 10 or 11.
+- A network that both computers are on: your home or office network, or a private network such as Tailscale.
+
+> [!WARNING]
+> Do not open a port for Quadrum, Remote Desktop or VNC to the internet, for example in your router. Anyone on the
+> internet can then try to sign in to your PC. To connect from another place, use Tailscale, another VPN or an RD Gateway.
+> If you opened such a port, close it in the router.
+
+## First steps
+
+With Roda, choose a computer in its list of machines. Roda starts Quadrum for you.
+
+Without Roda, open a terminal in the folder of `Quadrum.exe` and type a command:
 
 ```powershell
-# 1. Compile quadrum_media.dll (x64, requires MSVC Build Tools or LLVM-MinGW)
-.\native\build-native.ps1
-
-# 2. Build and test
-dotnet test
-
-# 3. Package a Spoke release zip + SHA256SUMS
-.\pack.ps1
+.\Quadrum.exe --protocol rdp --host 192.168.1.20
 ```
+
+1. Replace `192.168.1.20` with the name or address of the other computer.
+2. Sign in when Windows asks you.
+3. To close the session, press **Disconnect** in the strip at the top.
+
+In full screen, the strip goes away. To see it, move the mouse to the top edge or press **Ctrl+Alt+Home**.
+
+## Learn more
+
+- [Connect to another computer](docs/CONNECT.md): all kinds of session, how to trust a computer, passwords, and what the
+  other computer gets from yours.
+- [Share this PC](docs/SHARE-THIS-PC.md): let someone with the PIN see and control your PC. Read its warnings first.
+- [Quadrum for developers](docs/DEVELOPING.md): the build, the tests and the design.
+
+## Help
+
+Questions, bugs and ideas: [open an issue](https://github.com/Erlbon/Spoke-Quadrum/issues). Do not put passwords, PINs or
+addresses in it.
+
+To tell us about a security problem, follow the
+[security page](https://github.com/Erlbon/.github/blob/main/SECURITY.md). Do not write about it in public.
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE). For the parts that others made, see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
