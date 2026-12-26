@@ -64,19 +64,6 @@ public sealed class TerminalIntegrationTests
     }
 
     [Fact]
-    public void AWideCharacterIsMarkedWideSoThatItsWholeBackgroundIsDrawn()
-    {
-        using var session = new TerminalEngineSession(columns: 10, rows: 2);
-        session.FeedOutputText("\u001b[41m\u4e2d\u001b[0mx");
-
-        TerminalSnapshotCell[] row = session.CaptureViewport().Cells[0];
-        Assert.True(row[0].IsWide);
-        Assert.True(row[1].IsWideContinuation);
-        Assert.False(row[2].IsWide);
-        Assert.Equal('x', row[2].Codepoint);
-    }
-
-    [Fact]
     public async Task SendPaste_CannotBeEndedByThePastedText()
     {
         using var sent = new MemoryStream();

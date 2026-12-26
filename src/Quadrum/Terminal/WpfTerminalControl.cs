@@ -4,6 +4,7 @@
 // so a future Route A Avalonia control can swap in cleanly without touching the engine.
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -42,7 +43,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     private TerminalViewportSnapshot? _snapshot;
     private int _renderScheduled;
     private bool _disposed;
-    private int _wheelRest;
+    private readonly WheelSteps _wheel = new();
 
     // Mouse selection state (viewport cell coordinates)
     private bool _selecting;
@@ -71,6 +72,17 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     }
 
     public TerminalEngineSession Session => _session;
+
+    /// <summary>Another program holds the clipboard: a copy (false) or a paste (true) did not happen.</summary>
+    public event Action<bool>? ClipboardBusy;
+
+    /// <summary>What to type when files are dropped here. Null: files cannot be dropped.</summary>
+    public Func<string[], string>? TextForFiles
+    {
+        get => _textForFiles;
+        set { _textForFiles = value; AllowDrop = value is not null; }
+    }
+    private Func<string[], string>? _textForFiles;
 
     /// <summary>True once the user has typed or pasted something here.</summary>
     public bool HadInput { get; private set; }
@@ -121,26 +133,30 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
             : _session.GetVisibleText();
         if (!string.IsNullOrEmpty(text))
         {
-            try { Clipboard.SetText(text); } catch { }
+            try { Clipboard.SetText(text); }
+            catch (COMException) { ClipboardBusy?.Invoke(false); }
         }
     }
 
     public void PasteClipboard()
     {
+        string? text = null;
         try
         {
-            if (Clipboard.ContainsText())
-            {
-                string text = Clipboard.GetText();
-                if (!string.IsNullOrEmpty(text))
-                {
-                    ClearSelection();
-                    HadInput = true;
-                    _session.SendPaste(text);
-                }
-            }
+            if (Clipboard.ContainsText()) text = Clipboard.GetText();
         }
-        catch { }
+        catch (COMException)
+        {
+            ClipboardBusy?.Invoke(true);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            ClearSelection();
+            HadInput = true;
+            _session.SendPaste(text);
+        }
     }
 
     public void ClearSelection()
@@ -384,6 +400,25 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
         base.OnTextInput(e);
     }
 
+    /// <summary>A file can be dropped here while the program runs; anything else cannot.</summary>
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        e.Effects = _textForFiles is not null && _session.IsRunning && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Types the text for the dropped files. It does not press Enter.</summary>
+    protected override void OnDrop(DragEventArgs e)
+    {
+        e.Handled = true;
+        if (_textForFiles is null || !_session.IsRunning || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+        ClearSelection();
+        HadInput = true;
+        _session.SendPaste(_textForFiles(files));
+        Window.GetWindow(this)?.Activate();
+        Focus();
+    }
+
     protected override void OnMouseDown(MouseButtonEventArgs e)
     {
         base.OnMouseDown(e);
@@ -436,11 +471,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
-        // Three lines for a notch of 120. A touchpad sends many smaller movements: they are added up until they make a line.
-        if ((e.Delta < 0) != (_wheelRest < 0)) _wheelRest = 0;   // the other way: start again
-        _wheelRest += e.Delta;
-        int lines = _wheelRest / 40;
-        _wheelRest -= lines * 40;
+        int lines = _wheel.Lines(e.Delta);
         if (lines != 0) _session.ScrollBy(lines);
         e.Handled = true;
     }
