@@ -116,10 +116,10 @@ public sealed class TerminalCoreTests
         Assert.True(session.SendKey("C", TerminalModifiers.Control, unshiftedCodepoint: 'c'));
         // Bracketed paste wraps text with CSI 200~ ... CSI 201~ and normalizes CRLF -> CR
         session.SendPaste("a\r\nb");
-        // Pasted ESC and other control bytes are dropped, so text cannot end the bracketed paste early.
+        // Pasted ESC and other control bytes become spaces, so text cannot end the bracketed paste early.
         session.SendPaste("x\u001b[201~rm\ny\u0003z\tw");
 
-        string expected = "\u001bOA\x03\u001b[200~a\rb\u001b[201~" + "\u001b[200~x[201~rm\ryz\tw\u001b[201~";
+        string expected = "\u001bOA\x03\u001b[200~a\rb\u001b[201~" + "\u001b[200~x [201~rm\ry z\tw\u001b[201~";
         byte[] readBuf = new byte[256];
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
         int total = 0;
