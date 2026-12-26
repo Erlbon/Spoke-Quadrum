@@ -18,6 +18,7 @@ public readonly record struct TerminalSnapshotCell(
     uint Background,
     CellAttributes Attributes,
     bool HasBackground,
+    bool IsWide,
     bool IsWideSpacerHead,
     bool IsWideContinuation,
     uint UnderlineColor,
@@ -87,7 +88,8 @@ public sealed class TerminalEngineSession : IDisposable
             DefaultBackground = defaultBackground,
         };
 
-        _vt = new BasicVtProcessor(_screen, BasicVtProcessorOptions.Default)
+        // The control draws no pictures, so none are kept.
+        _vt = new BasicVtProcessor(_screen, BasicVtProcessorOptions.Default with { KittyGraphicsStorageLimitBytes = 0 })
         {
             ResponseCallback = OnVtResponse,
             TitleCallback = OnTitleChanged,
@@ -145,13 +147,22 @@ public sealed class TerminalEngineSession : IDisposable
                 : new Dictionary<string, string>(spec.Environment, StringComparer.OrdinalIgnoreCase);
 
             _pty = pty;
-            pty.Start(
-                shell: spec.Executable,
-                columns: _screen.Columns,
-                rows: _screen.ViewportRows,
-                workingDirectory: spec.WorkingDirectory,
-                environment: env,
-                arguments: spec.Arguments);
+            try
+            {
+                pty.Start(
+                    shell: spec.Executable,
+                    columns: _screen.Columns,
+                    rows: _screen.ViewportRows,
+                    workingDirectory: spec.WorkingDirectory,
+                    environment: env,
+                    arguments: spec.Arguments);
+            }
+            catch
+            {
+                _pty = null;
+                pty.Dispose();
+                throw;
+            }
         }
 
         TitleChanged?.Invoke(spec.DisplayName);
@@ -412,6 +423,7 @@ public sealed class TerminalEngineSession : IDisposable
                         Background: cell.Background,
                         Attributes: cell.Attributes,
                         HasBackground: cell.HasBackground,
+                        IsWide: cell.Width == 2,
                         IsWideSpacerHead: cell.IsWideSpacerHead,
                         IsWideContinuation: cell.Width == 0 && !cell.IsWideSpacerHead,
                         UnderlineColor: cell.UnderlineColor,

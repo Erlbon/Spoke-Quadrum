@@ -4,6 +4,7 @@
 // so a future Route A Avalonia control can swap in cleanly without touching the engine.
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -42,6 +43,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     private TerminalViewportSnapshot? _snapshot;
     private int _renderScheduled;
     private bool _disposed;
+    private readonly WheelSteps _wheel = new();
 
     // Mouse selection state (viewport cell coordinates)
     private bool _selecting;
@@ -70,6 +72,20 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     }
 
     public TerminalEngineSession Session => _session;
+
+    /// <summary>Another program holds the clipboard: a copy (false) or a paste (true) did not happen.</summary>
+    public event Action<bool>? ClipboardBusy;
+
+    /// <summary>What to type when files are dropped here. Null: files cannot be dropped.</summary>
+    public Func<string[], string>? TextForFiles
+    {
+        get => _textForFiles;
+        set { _textForFiles = value; AllowDrop = value is not null; }
+    }
+    private Func<string[], string>? _textForFiles;
+
+    /// <summary>True once the user has typed or pasted something here.</summary>
+    public bool HadInput { get; private set; }
 
     public void ApplyLook(TerminalLook look)
     {
@@ -117,25 +133,30 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
             : _session.GetVisibleText();
         if (!string.IsNullOrEmpty(text))
         {
-            try { Clipboard.SetText(text); } catch { }
+            try { Clipboard.SetText(text); }
+            catch (COMException) { ClipboardBusy?.Invoke(false); }
         }
     }
 
     public void PasteClipboard()
     {
+        string? text = null;
         try
         {
-            if (Clipboard.ContainsText())
-            {
-                string text = Clipboard.GetText();
-                if (!string.IsNullOrEmpty(text))
-                {
-                    ClearSelection();
-                    _session.SendPaste(text);
-                }
-            }
+            if (Clipboard.ContainsText()) text = Clipboard.GetText();
         }
-        catch { }
+        catch (COMException)
+        {
+            ClipboardBusy?.Invoke(true);
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            ClearSelection();
+            HadInput = true;
+            _session.SendPaste(text);
+        }
     }
 
     public void ClearSelection()
@@ -235,7 +256,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 TerminalSnapshotCell cell = row[c];
                 if (cell.IsWideContinuation) continue;
 
-                int spanCols = cell.IsWideSpacerHead ? 2 : 1;
+                int spanCols = cell.IsWide ? 2 : 1;
                 double x = padX + c * _cellWidth;
                 double w = _cellWidth * spanCols;
 
@@ -336,7 +357,9 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
 
         // Let plain printable text flow through OnTextInput so dead keys and IME work naturally.
         bool hasCtrlOrAlt = (mods & (ModifierKeys.Control | ModifierKeys.Alt)) != 0;
-        if (!hasCtrlOrAlt && !IsSpecialKey(key))
+        // Windows reports AltGr as Ctrl+Alt together; those keys type characters such as @ { [ ] } \ $.
+        bool isAltGr = (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt);
+        if ((!hasCtrlOrAlt || isAltGr) && !IsSpecialKey(key))
         {
             base.OnPreviewKeyDown(e);
             return;
@@ -348,6 +371,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
             TerminalModifiers termMods = MapModifiers(mods);
             if (_session.SendKey(keyId, termMods, text: null, unshiftedCodepoint: unshiftedCodepoint))
             {
+                HadInput = true;
                 ClearSelection();
                 e.Handled = true;
                 return;
@@ -367,12 +391,32 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 e.Handled = true;
                 return;
             }
+            HadInput = true;
             ClearSelection();
             _session.SendText(e.Text);
             e.Handled = true;
             return;
         }
         base.OnTextInput(e);
+    }
+
+    /// <summary>A file can be dropped here while the program runs; anything else cannot.</summary>
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        e.Effects = _textForFiles is not null && _session.IsRunning && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    /// <summary>Types the text for the dropped files. It does not press Enter.</summary>
+    protected override void OnDrop(DragEventArgs e)
+    {
+        e.Handled = true;
+        if (_textForFiles is null || !_session.IsRunning || e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+        ClearSelection();
+        HadInput = true;
+        _session.SendPaste(_textForFiles(files));
+        Window.GetWindow(this)?.Activate();
+        Focus();
     }
 
     protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -427,12 +471,9 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
-        int lines = (e.Delta / 120) * 3;
-        if (lines != 0)
-        {
-            _session.ScrollBy(lines);
-            e.Handled = true;
-        }
+        int lines = _wheel.Lines(e.Delta);
+        if (lines != 0) _session.ScrollBy(lines);
+        e.Handled = true;
     }
 
     private (int Col, int Row) HitTestCell(Point p)
