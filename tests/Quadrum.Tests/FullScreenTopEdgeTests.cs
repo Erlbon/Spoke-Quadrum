@@ -32,6 +32,34 @@ public class FullScreenTopEdgeTests
         window.Close();
     });
 
+    // The remote computer is told a new screen size whenever the picture's area changes, and rearranges its windows
+    [Fact]
+    public void FullScreen_TheBarComesAndGoesWithoutResizingThePicture() => OnWindowThread(() =>
+    {
+        var window = new ViewerWindow(new SessionLaunchOptions { Protocol = "rdp", Host = "test.invalid" });
+        new WindowInteropHelper(window).EnsureHandle();
+        window.SetFullScreen(true);
+        var content = (FrameworkElement)window.Content;
+        var picture = (FrameworkElement)window.FindName("ViewportGrid");
+        var bar = (FrameworkElement)window.FindName("ChromeHost");
+        double Height()
+        {
+            content.Measure(new Size(1200, 800));
+            content.Arrange(new Rect(0, 0, 1200, 800));
+            content.UpdateLayout();
+            return picture.ActualHeight;
+        }
+
+        double tucked = Height();
+        window.RevealFullScreenChrome();
+        Assert.Equal(Visibility.Visible, bar.Visibility);
+        Assert.Equal(tucked, Height());
+
+        window.SetFullScreen(false);   // a window again: the bar is back in its own row, above the picture
+        Assert.True(Height() < tucked - 20);
+        window.Close();
+    });
+
     // Seen on a live window: the control answers our own key-capture switch with "leave full screen"
     [Fact]
     public void KeyCaptureSwitch_DoesNotAskTheWindowToLeaveFullScreen() => OnWindowThread(() =>
