@@ -31,7 +31,7 @@ public sealed class WindowsPty : IPty
     private Process? _process;
     private Thread? _readThread;
     private Thread? _writeThread;
-    private bool _disposed;
+    private volatile bool _disposed;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _pendingWritesSync = new();
     private readonly Queue<PendingWrite> _priorityWrites = new();
@@ -46,7 +46,7 @@ public sealed class WindowsPty : IPty
     public event Action<int>? ProcessExited;
 
     /// <summary>Whether the PTY is currently active.</summary>
-    public bool IsRunning => _process is not null && !_process.HasExited && !_disposed;
+    public bool IsRunning => !_disposed && _process is not null && !_process.HasExited;
 
     /// <summary>The child process ID.</summary>
     public int ChildPid => _process?.Id ?? -1;

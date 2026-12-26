@@ -42,6 +42,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     private TerminalViewportSnapshot? _snapshot;
     private int _renderScheduled;
     private bool _disposed;
+    private int _wheelRest;
 
     // Mouse selection state (viewport cell coordinates)
     private bool _selecting;
@@ -70,6 +71,9 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     }
 
     public TerminalEngineSession Session => _session;
+
+    /// <summary>True once the user has typed or pasted something here.</summary>
+    public bool HadInput { get; private set; }
 
     public void ApplyLook(TerminalLook look)
     {
@@ -131,6 +135,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 if (!string.IsNullOrEmpty(text))
                 {
                     ClearSelection();
+                    HadInput = true;
                     _session.SendPaste(text);
                 }
             }
@@ -235,7 +240,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 TerminalSnapshotCell cell = row[c];
                 if (cell.IsWideContinuation) continue;
 
-                int spanCols = cell.IsWideSpacerHead ? 2 : 1;
+                int spanCols = cell.IsWide ? 2 : 1;
                 double x = padX + c * _cellWidth;
                 double w = _cellWidth * spanCols;
 
@@ -336,7 +341,9 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
 
         // Let plain printable text flow through OnTextInput so dead keys and IME work naturally.
         bool hasCtrlOrAlt = (mods & (ModifierKeys.Control | ModifierKeys.Alt)) != 0;
-        if (!hasCtrlOrAlt && !IsSpecialKey(key))
+        // Windows reports AltGr as Ctrl+Alt together; those keys type characters such as @ { [ ] } \ $.
+        bool isAltGr = (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt);
+        if ((!hasCtrlOrAlt || isAltGr) && !IsSpecialKey(key))
         {
             base.OnPreviewKeyDown(e);
             return;
@@ -348,6 +355,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
             TerminalModifiers termMods = MapModifiers(mods);
             if (_session.SendKey(keyId, termMods, text: null, unshiftedCodepoint: unshiftedCodepoint))
             {
+                HadInput = true;
                 ClearSelection();
                 e.Handled = true;
                 return;
@@ -367,6 +375,7 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
                 e.Handled = true;
                 return;
             }
+            HadInput = true;
             ClearSelection();
             _session.SendText(e.Text);
             e.Handled = true;
@@ -427,12 +436,13 @@ public sealed class WpfTerminalControl : FrameworkElement, IDisposable
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
-        int lines = (e.Delta / 120) * 3;
-        if (lines != 0)
-        {
-            _session.ScrollBy(lines);
-            e.Handled = true;
-        }
+        // Three lines for a notch of 120. A touchpad sends many smaller movements: they are added up until they make a line.
+        if ((e.Delta < 0) != (_wheelRest < 0)) _wheelRest = 0;   // the other way: start again
+        _wheelRest += e.Delta;
+        int lines = _wheelRest / 40;
+        _wheelRest -= lines * 40;
+        if (lines != 0) _session.ScrollBy(lines);
+        e.Handled = true;
     }
 
     private (int Col, int Row) HitTestCell(Point p)
