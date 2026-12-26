@@ -109,7 +109,8 @@ in Windows (SYSTEM).
 > Put Quadrum in a folder with nothing else in it. The installation changes the owner and the permissions of everything in that
 > folder. Quadrum does not put the old permissions back.
 
-1. Copy the Quadrum files to a folder of their own directly in Program Files, for example `C:\Program Files\Spoke-Quadrum`.
+1. Extract `Spoke-Quadrum-<version>-win-x64.zip` to a folder of its own directly in Program Files, for example
+   `C:\Program Files\Spoke-Quadrum`. Do not copy the Quadrum that Roda put on your PC: it uses the .NET in Roda's folder.
 2. Open a terminal as administrator in that folder.
 3. Type `.\Quadrum.exe --install-service`. The PC is now shared, and again each time Windows starts.
 4. Open `C:\ProgramData\Spoke-Quadrum\host-config.json` as administrator. The PIN is after `HostPin`.
