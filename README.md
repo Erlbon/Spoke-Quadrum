@@ -10,7 +10,9 @@ also share your own PC, so that you can control it from another one. It works al
 2. Download the file `Spoke-Quadrum-<version>-win-x64.zip`.
 3. Extract the zip to a folder of its own. There is no setup program.
 
-The file `SHA256SUMS` on the same page has the checksum of the zip.
+The smaller file, `Spoke-Quadrum-<version>-win-x64-net10.zip`, is for Roda, which has .NET 10 for it.
+
+The file `SHA256SUMS` on the same page has the checksums of the zips.
 
 ## What it can do
 
