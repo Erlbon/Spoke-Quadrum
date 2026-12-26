@@ -97,7 +97,7 @@
                     MouseEnter="TopBorderlineTrigger_MouseEnter" />
 
             <!-- 2564A: 3 px top borderline trigger in Row 1 (above ViewportGrid) so Win32 HWND airspace
-                 never covers it over WindowsFormsHost/RDP. Mutually exclusive with ChromeHost. -->
+                 never covers it over WindowsFormsHost/RDP. Stays for the whole of full screen, so the picture never changes size. -->
             <Border x:Name="TopBorderlineTrigger"
                     Grid.Row="1"
                     Height="4"
@@ -106,6 +106,14 @@
                     BorderThickness="0,1,0,0"
                     Visibility="Collapsed"
                     MouseEnter="TopBorderlineTrigger_MouseEnter" />
+
+            <!-- Full screen: the top chrome moves into here and floats over the picture. A window of its own, because
+                 the RDP control paints over anything WPF draws in the same place. -->
+            <Popup x:Name="ChromePopup"
+                   Grid.Row="1"
+                   PlacementTarget="{Binding ElementName=RootGrid}"
+                   Placement="Relative"
+                   StaysOpen="True" />
 
             <!-- 2913A: 28 px thin Roda top chrome strip + double bottom hairline (2723) -->
             <StackPanel x:Name="ChromeHost"

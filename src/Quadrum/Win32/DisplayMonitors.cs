@@ -57,6 +57,13 @@ public static class DisplayMonitors
     public static void Place(IntPtr hwnd, int left, int top, int width, int height) =>
         SetWindowPos(hwnd, IntPtr.Zero, left, top, width, height, 0x0004 | 0x0010 /* no z-order, no activate */);
 
+    /// <summary>The width in screen pixels of the screen the window is on.</summary>
+    public static int ScreenWidth(IntPtr hwnd)
+    {
+        RECT m = ScreenOf(hwnd).rcMonitor;
+        return m.Right - m.Left;
+    }
+
     public static void CoverScreen(IntPtr hwnd)
     {
         RECT m = ScreenOf(hwnd).rcMonitor;

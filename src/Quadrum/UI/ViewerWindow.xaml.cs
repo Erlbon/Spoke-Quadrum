@@ -131,8 +131,16 @@ public partial class ViewerWindow : Window
 
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
-        Activated += (_, _) => UpdateFullScreenKeyCapture();
-        Deactivated += (_, _) => DisengageFullScreenKeyCapture();
+        Activated += (_, _) =>
+        {
+            SyncChromePopup();
+            UpdateFullScreenKeyCapture();
+        };
+        Deactivated += (_, _) =>
+        {
+            ChromePopup.IsOpen = false;   // a popup lies above other programs too
+            DisengageFullScreenKeyCapture();
+        };
         Closing += OnClosing;
     }
 
@@ -649,6 +657,8 @@ public partial class ViewerWindow : Window
             else
                 DisplayMonitors.CoverScreen(hwnd);
 
+            FloatChrome(true);
+            TopBorderlineTrigger.Visibility = Visibility.Visible;
             TuckFullScreenChrome();
             SetBarIcon(FullScreenButton, "IconWindowed", "Windowed");
         }
@@ -666,6 +676,7 @@ public partial class ViewerWindow : Window
                 Width = _restoreBounds.Width;
                 Height = _restoreBounds.Height;
             }
+            FloatChrome(false);
             ChromeHost.Visibility = Visibility.Visible;
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
             SetBarIcon(FullScreenButton, "IconFullScreen", "Full screen");
@@ -684,11 +695,42 @@ public partial class ViewerWindow : Window
             SetFullScreen(true);
     }
 
-    private void RevealFullScreenChrome()
+    /// <summary>Moves the top chrome into the popup (full screen) or back into the window's own row.</summary>
+    private void FloatChrome(bool floating)
+    {
+        if (floating == (ChromePopup.Child == ChromeHost)) return;
+        if (floating)
+        {
+            RootGrid.Children.Remove(ChromeHost);
+            ChromePopup.Child = ChromeHost;
+        }
+        else
+        {
+            ChromePopup.IsOpen = false;
+            ChromePopup.Child = null;
+            ChromeHost.Width = double.NaN;
+            RootGrid.Children.Add(ChromeHost);
+        }
+    }
+
+    private void SyncChromePopup()
+    {
+        bool open = _isFullScreen && IsActive && ChromeHost.Visibility == Visibility.Visible;
+        if (open)
+        {
+            // a popup stays on one screen: across several, the bar takes the width of the first
+            var hwnd = new WindowInteropHelper(this).Handle;
+            double screen = DisplayMonitors.ScreenWidth(hwnd) / VisualTreeHelper.GetDpi(this).DpiScaleX;
+            ChromeHost.Width = Math.Min(screen, RootGrid.ActualWidth > 0 ? RootGrid.ActualWidth : screen);
+        }
+        ChromePopup.IsOpen = open;
+    }
+
+    internal void RevealFullScreenChrome()
     {
         _chromeAutoHideTimer.Stop();
-        TopBorderlineTrigger.Visibility = Visibility.Collapsed;
         ChromeHost.Visibility = Visibility.Visible;
+        SyncChromePopup();
         // 2564A: Revealing chrome via borderline or Ctrl+Alt+Home gives Roda back its keys and bars.
         UpdateFullScreenKeyCapture();
     }
@@ -698,20 +740,21 @@ public partial class ViewerWindow : Window
         _chromeAutoHideTimer.Stop();
         if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0)
         {
+            SyncChromePopup();
             UpdateFullScreenKeyCapture();
             return;
         }
         ChromeHost.Visibility = Visibility.Collapsed;
-        TopBorderlineTrigger.Visibility = Visibility.Visible;
+        SyncChromePopup();
         UpdateFullScreenKeyCapture();
     }
 
     private void ShowReconnectBanner()
     {
         _chromeAutoHideTimer.Stop();
-        TopBorderlineTrigger.Visibility = Visibility.Collapsed;
         ReconnectStrip.Visibility = Visibility.Visible;
         ChromeHost.Visibility = Visibility.Visible;
+        SyncChromePopup();
         UpdateFullScreenKeyCapture();
     }
 
