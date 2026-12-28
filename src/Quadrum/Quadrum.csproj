@@ -10,6 +10,7 @@
     <RootNamespace>Quadrum</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <StartupObject>Quadrum.Program</StartupObject>
+    <ApplicationIcon>Quadrum.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
@@ -32,6 +33,8 @@
   <ItemGroup>
     <ProjectReference Include="..\Quadrum.Core\Quadrum.Core.csproj" />
     <ProjectReference Include="..\Roda.TerminalCore\Roda.TerminalCore.csproj" />
+    <!-- The dark and the light icon follow Windows' setting (WindowIcon). -->
+    <EmbeddedResource Include="Quadrum.ico;Quadrum-light.ico" LogicalName="%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="Quadrum.Tests" />
   </ItemGroup>
 

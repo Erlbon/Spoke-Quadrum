@@ -62,6 +62,7 @@ public partial class ViewerWindow : Window
         _scaleMode = options.ParsedScale;
         _activeRemoteWindowId = options.RemoteWindowId;
         InitializeComponent();
+        WindowIcon.Follow(this);
 
         // Single-shot timers (never run while idle)
         _resizeDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };

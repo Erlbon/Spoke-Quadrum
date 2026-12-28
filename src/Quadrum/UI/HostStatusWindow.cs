@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Quadrum.Core;
 using Quadrum.Host;
+using Quadrum.Win32;
 
 namespace Quadrum.UI;
 
@@ -25,6 +26,7 @@ public sealed class HostStatusWindow : Window
 
     public HostStatusWindow(SessionLaunchOptions options)
     {
+        WindowIcon.Follow(this);
         Title = "Spoke-Quadrum Host (LAN / Tailscale)";
         Width = 520;
         SizeToContent = SizeToContent.Height;
