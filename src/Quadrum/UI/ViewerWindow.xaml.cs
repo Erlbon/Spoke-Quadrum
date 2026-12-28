@@ -29,6 +29,7 @@ public partial class ViewerWindow : Window
     private readonly SessionLaunchOptions _options;
     private readonly DispatcherTimer _resizeDebounce;
     private readonly DispatcherTimer _chromeAutoHideTimer;
+    private readonly DispatcherTimer _talkHintTimer;
     private readonly FullscreenKeyboardHook _keyboardHook = new();
     private ViewerScaleMode _scaleMode;
     private bool _isFullScreen;
@@ -71,6 +72,13 @@ public partial class ViewerWindow : Window
         _chromeAutoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _chromeAutoHideTimer.Tick += OnChromeAutoHideTick;
 
+        _talkHintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _talkHintTimer.Tick += (_, _) =>
+        {
+            _talkHintTimer.Stop();
+            UpdateTalkSign();
+        };
+
         _rdpRetryTimer = new DispatcherTimer();
         _rdpRetryTimer.Tick += (_, _) =>
         {
@@ -78,14 +86,7 @@ public partial class ViewerWindow : Window
             RetryRdp();
         };
 
-        _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(() =>
-        {
-            if (!_isFullScreen) return;
-            if (ChromeHost.Visibility == Visibility.Visible)
-                TuckFullScreenChrome();
-            else
-                RevealFullScreenChrome();
-        });
+        _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(MoveKeyboardToOrFromBar);
         _keyboardHook.KeyIntercepted += args => Dispatcher.BeginInvoke(() => ForwardHookKey(args.VirtualKeyCode, args.IsUp));
 
         Title = options.SingleApp && !string.IsNullOrWhiteSpace(options.MachineBadge)
@@ -128,6 +129,7 @@ public partial class ViewerWindow : Window
         {
             _vncKeyboard?.ReleaseAll();
             _quadrumClient?.ReleaseKeys();
+            MicrophoneButton.HoldKey(false);
         };
 
         SourceInitialized += OnSourceInitialized;
@@ -385,7 +387,13 @@ public partial class ViewerWindow : Window
         var trustStore = new TrustedHostStore(_options.ResolveConfigDir());
         _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
-            MessageBox.Show(this, reason, "Spoke-Quadrum", MessageBoxButton.OK, MessageBoxImage.Information));
+            MessageDialog.Show(this, reason));
+        _quadrumClient.VoiceChanged += () => Dispatcher.BeginInvoke(OnVoiceChanged);
+        _quadrumClient.MicrophoneFailed += () => Dispatcher.BeginInvoke(() =>
+        {
+            MicrophoneButton.TurnOff();
+            TalkButton.ShowMicrophoneFailed(this);
+        });
         _quadrumClient.Disconnected += reason => Dispatcher.BeginInvoke(() =>
         {
             if (!_quadrumUserDisconnected)
@@ -394,6 +402,46 @@ public partial class ViewerWindow : Window
 
         _quadrumCts = new CancellationTokenSource();
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+    }
+
+    private void OnVoiceChanged()
+    {
+        bool canTalk = _quadrumClient!.CanTalk;
+        bool isNew = canTalk && MicrophoneButton.Visibility != Visibility.Visible;
+        MicrophoneButton.Visibility = canTalk ? Visibility.Visible : Visibility.Collapsed;
+        if (!canTalk) MicrophoneButton.TurnOff();
+        if (isNew) ShowTalkHint();
+        UpdateTalkSign();
+    }
+
+    private void MicrophoneButton_TalkingChanged(bool talking)
+    {
+        _quadrumClient?.SetTalking(talking);
+        UpdateTalkSign();
+    }
+
+    private void ShowTalkHint()
+    {
+        _talkHintTimer.Stop();
+        _talkHintTimer.Start();
+        UpdateTalkSign();
+    }
+
+    // The hint goes away by itself: the sign lies over the top of the other screen
+    private void UpdateTalkSign()
+    {
+        var (text, colour) = (MicrophoneButton.IsTalking, _quadrumClient?.OtherTalks == true) switch
+        {
+            (true, true) => ($"You and {_options.DisplayTitle} are talking", "QuadrumOkDot"),
+            (true, false) => ("You are talking", "QuadrumOkDot"),
+            (false, true) => ($"{_options.DisplayTitle} is talking", "QuadrumAccent"),
+            _ => (_talkHintTimer.IsEnabled ? "Hold right Ctrl to talk" : "", "QuadrumSubtext"),
+        };
+        TalkSignText.Text = text;
+        TalkSignText.SetResourceReference(TextBlock.ForegroundProperty, colour);
+        TalkSign.Visibility = _isFullScreen && _quadrumClient?.CanTalk == true && text.Length > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private enum ReconnectResult { Connected, Retry, GiveUp }
@@ -636,6 +684,7 @@ public partial class ViewerWindow : Window
     internal void SetFullScreen(bool enable)
     {
         if (_isFullScreen == enable) return;
+        if (ChromeHost.IsKeyboardFocusWithin) GiveKeyboardToSession(); // the bar moves to another window
         _isFullScreen = enable;
 
         if (enable)
@@ -662,6 +711,7 @@ public partial class ViewerWindow : Window
             TopBorderlineTrigger.Visibility = Visibility.Visible;
             TuckFullScreenChrome();
             SetBarIcon(FullScreenButton, "IconWindowed", "Windowed");
+            ShowTalkHint();
         }
         else
         {
@@ -681,6 +731,7 @@ public partial class ViewerWindow : Window
             ChromeHost.Visibility = Visibility.Visible;
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
             SetBarIcon(FullScreenButton, "IconFullScreen", "Full screen");
+            UpdateTalkSign();
             UpdateFullScreenKeyCapture();
         }
     }
@@ -736,10 +787,48 @@ public partial class ViewerWindow : Window
         UpdateFullScreenKeyCapture();
     }
 
+    private Button[] BarButtons =>
+    [
+        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, FullScreenButton, DisconnectButton,
+        ReconnectNowButton, StopReconnectButton,
+    ];
+
+    private static bool IsBarShortcut(Key key) =>
+        key == Key.Home && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt);
+
+    /// <summary>2564A: Ctrl+Alt+Home shows the bar and gives it the keyboard; again, or Esc, gives it back to the session.</summary>
+    private void MoveKeyboardToOrFromBar()
+    {
+        if (ChromeHost.IsKeyboardFocusWithin)
+        {
+            GiveKeyboardToSession();
+            TuckFullScreenChrome();
+            return;
+        }
+        if (_isFullScreen) RevealFullScreenChrome();
+        foreach (var button in BarButtons) button.Focusable = true;
+        BarButtons.First(b => b.IsVisible).Focus();
+    }
+
+    private void GiveKeyboardToSession() => (_terminalControl ?? _rdpHost?.Element ?? ViewportGrid).Focus();
+
+    private void Viewport_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!ViewportGrid.IsKeyboardFocusWithin) return;
+        foreach (var button in BarButtons) button.Focusable = false;
+    }
+
+    private void ChromeHost_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape && !IsBarShortcut(ActualKey(e))) return;
+        MoveKeyboardToOrFromBar();
+        e.Handled = true;
+    }
+
     private void TuckFullScreenChrome()
     {
         _chromeAutoHideTimer.Stop();
-        if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0)
+        if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0 || MicrophoneButton.IsMouseCaptured)
         {
             SyncChromePopup();
             UpdateFullScreenKeyCapture();
@@ -762,7 +851,7 @@ public partial class ViewerWindow : Window
     private void OnChromeAutoHideTick(object? sender, EventArgs e)
     {
         _chromeAutoHideTimer.Stop();
-        if (_isFullScreen && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
+        if (_isFullScreen && !ChromeHost.IsMouseOver && !ChromeHost.IsKeyboardFocusWithin && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
             TuckFullScreenChrome();
     }
 
@@ -790,8 +879,8 @@ public partial class ViewerWindow : Window
         {
             _rdpHost.SetFullScreenKeyboardCapture(captureActive);
             // For RDP, native mstscax captures Windows keys under KeyboardHookMode=2 + FullScreen=true;
-            // the hook only watches Ctrl+Alt+Home so Roda always reclaims keys/bars even over the child HWND.
-            FlushReleasedHookKeys(_keyboardHook.SetEngaged(captureActive, captureSystemKeys: false));
+            // the hook only watches Ctrl+Alt+Home, also in a window: the control's child HWND keeps all keys from WPF.
+            FlushReleasedHookKeys(_keyboardHook.SetEngaged(IsActive, captureSystemKeys: false));
         }
         else
         {
@@ -816,6 +905,11 @@ public partial class ViewerWindow : Window
         }
         else if (_quadrumClient != null && vkCode is > 0 and <= 0xFF)
         {
+            if (vkCode == FullscreenKeyInterceptLogic.VkRControl && _quadrumClient.CanTalk)
+            {
+                MicrophoneButton.HoldKey(!isUp);
+                return;
+            }
             _quadrumClient.SendKey((ushort)vkCode, !isUp);
         }
     }
@@ -828,6 +922,7 @@ public partial class ViewerWindow : Window
 
     private void TrackContextMenu(ContextMenu menu)
     {
+        bool barHasKeyboard = ChromeHost.IsKeyboardFocusWithin;
         menu.Opened += (_, _) =>
         {
             _openMenuCount++;
@@ -836,6 +931,8 @@ public partial class ViewerWindow : Window
         menu.Closed += (_, _) =>
         {
             _openMenuCount = Math.Max(0, _openMenuCount - 1);
+            // in full screen the bar is a window of its own, and WPF gives the keyboard back to this one
+            if (barHasKeyboard) Dispatcher.BeginInvoke(() => menu.PlacementTarget.Focus(), DispatcherPriority.Input);
             if (_isFullScreen && _openMenuCount == 0 && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible)
             {
                 _chromeAutoHideTimer.Stop();
@@ -1217,17 +1314,16 @@ public partial class ViewerWindow : Window
     {
         Key key = ActualKey(e);
 
-        // 2564A: Ctrl+Alt+Home releases full screen / reveals Roda's bars and keys
-        if (key == Key.Home &&
-            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt))
+        if (IsBarShortcut(key))
         {
-            if (_isFullScreen)
-            {
-                if (ChromeHost.Visibility == Visibility.Visible)
-                    TuckFullScreenChrome();
-                else
-                    RevealFullScreenChrome();
-            }
+            MoveKeyboardToOrFromBar();
+            e.Handled = true;
+            return;
+        }
+
+        if (key == Key.RightCtrl && _quadrumClient?.CanTalk == true)
+        {
+            MicrophoneButton.HoldKey(true);
             e.Handled = true;
             return;
         }
@@ -1254,6 +1350,13 @@ public partial class ViewerWindow : Window
     private void Viewport_PreviewKeyUp(object sender, KeyEventArgs e)
     {
         Key key = ActualKey(e);
+        if (key == Key.RightCtrl && _quadrumClient?.CanTalk == true)
+        {
+            MicrophoneButton.HoldKey(false);
+            e.Handled = true;
+            return;
+        }
+
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
 
@@ -1299,6 +1402,7 @@ public partial class ViewerWindow : Window
     {
         _resizeDebounce.Stop();
         _chromeAutoHideTimer.Stop();
+        _talkHintTimer.Stop();
         _rdpRetryTimer.Stop();
         _keyboardHook.Dispose();
         _quadrumUserDisconnected = true;

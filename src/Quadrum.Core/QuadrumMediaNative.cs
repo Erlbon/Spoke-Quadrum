@@ -134,6 +134,12 @@ public static unsafe class QuadrumMediaNative
     public static extern IntPtr openuu_wasapi_loopback_create(byte muteHostSpeakers);
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern byte openuu_wasapi_loopback_excludes_own_process(IntPtr cap);
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr openuu_wasapi_microphone_create();
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void openuu_wasapi_loopback_set_mute_host(IntPtr cap, byte muteHostSpeakers);
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]

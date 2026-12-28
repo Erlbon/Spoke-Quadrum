@@ -19,6 +19,7 @@
     <GradientStop Color="#DCE0E5" Offset="1" />
   </LinearGradientBrush>
   <SolidColorBrush x:Key="QuadrumButtonEdge" Color="#9AA0A8" />
+  <SolidColorBrush x:Key="QuadrumFieldBg" Color="#FFFFFF" />
   <SolidColorBrush x:Key="QuadrumSurface" Color="#E7E9ED" />
   <SolidColorBrush x:Key="QuadrumStripBg" Color="#E9ECEF" />
   <SolidColorBrush x:Key="QuadrumText" Color="#1D2330" />
@@ -27,6 +28,9 @@
   <SolidColorBrush x:Key="QuadrumBadgeBg" Color="#243C5F86" />
   <SolidColorBrush x:Key="QuadrumDoubleLine" Color="#9AA0A8" />
   <SolidColorBrush x:Key="QuadrumOkDot" Color="#2D7A4F" />
+  <SolidColorBrush x:Key="QuadrumTalkBg" Color="#2D7A4F" />
+  <SolidColorBrush x:Key="QuadrumTalkEdge" Color="#1F5A39" />
+  <SolidColorBrush x:Key="QuadrumTalkText" Color="#FFFFFF" />
   <SolidColorBrush x:Key="QuadrumWarnDot" Color="#A66B14" />
   <SolidColorBrush x:Key="QuadrumDangerText" Color="#A63A3A" />
   <SolidColorBrush x:Key="QuadrumCanvasBg" Color="#141923" />

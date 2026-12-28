@@ -13,6 +13,7 @@ A person who has the access PIN can:
 - read the titles of all your open windows and the names of their programs;
 - use your mouse and keyboard, and type text;
 - hear the sound of your PC (not in a browser);
+- talk to you, and hear you while your microphone is on (not in a browser);
 - change the size of your windows.
 
 With the mouse and keyboard they can do almost all that you can do: open files, delete them, and send messages in your
@@ -42,6 +43,21 @@ The window shows who connected last. It does not show who is still connected.
 This way of sharing cannot show or control the lock screen, administrator questions (UAC), or programs that run as
 administrator. Windows accepts Ctrl+Alt+Del only from the service, so it does not work here. If the other person sends it,
 they see a message that says this.
+
+### Talk with the other person
+
+The window has a microphone button. It works when the other person is connected with a Quadrum that has it too.
+
+- Hold the button to talk. Let go to stop.
+- Click it briefly to leave the microphone on. Click again to turn it off.
+
+The button is green while your microphone is on. The text beside it tells you if the other person is talking. If more than
+one person is connected, they all hear you. When someone new connects, your microphone turns off.
+
+Your microphone is off until you turn it on. Quadrum does not let the other person press this button. But they control your
+PC, and could record you with another program on it.
+
+The [service](#share-all-the-time-with-a-windows-service) has no microphone, because no window shows that someone listens.
 
 ### Which networks can reach your PC
 

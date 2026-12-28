@@ -42,7 +42,7 @@ $msvcCl = Get-Command "cl.exe" -ErrorAction SilentlyContinue
 $vcvars = if (-not $msvcCl) { Find-VcVars64 } else { $null }
 $mingwClang = Get-Command "x86_64-w64-mingw32-clang++.exe" -ErrorAction SilentlyContinue
 
-$libs = "mfplat.lib mf.lib mfuuid.lib d3d11.lib dxgi.lib dwmapi.lib gdi32.lib user32.lib ole32.lib oleaut32.lib strmiids.lib winmm.lib uuid.lib"
+$libs = "mfplat.lib mf.lib mfuuid.lib d3d11.lib dxgi.lib dwmapi.lib gdi32.lib user32.lib ole32.lib oleaut32.lib strmiids.lib winmm.lib mmdevapi.lib uuid.lib"
 
 if ($msvcCl) {
     Write-Host "==> Compiling quadrum_media.dll with cl.exe..."
@@ -63,7 +63,7 @@ elseif ($vcvars) {
 elseif ($mingwClang) {
     Write-Host "==> Compiling quadrum_media.dll with LLVM-MinGW..."
     & $mingwClang.Source -O3 -std=c++17 -shared -DUNICODE -D_UNICODE $CppSrc -o $DllOut `
-        -lmfplat -lmf -lmfuuid -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32 -lole32 -loleaut32 -lstrmiids -lwinmm -luuid `
+        -lmfplat -lmf -lmfuuid -ld3d11 -ldxgi -ldwmapi -lgdi32 -luser32 -lole32 -loleaut32 -lstrmiids -lwinmm -lmmdevapi -luuid `
         "-static-libgcc" "-static-libstdc++" "-Wl,-Bstatic" "-lwinpthread" "-Wl,-Bdynamic"
     if ($LASTEXITCODE -ne 0) { throw "LLVM-MinGW compile failed with exit code $LASTEXITCODE" }
 }

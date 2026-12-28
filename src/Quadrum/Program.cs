@@ -12,7 +12,7 @@ public static class Program
         var (options, error) = SessionLaunchParser.Parse(args);
         if (options == null)
         {
-            MessageBox.Show(
+            MessageBox.Show( // the look is not loaded yet
                 error ?? "Quadrum needs a session to open (for example: Quadrum.exe --protocol rdp --host 192.168.1.20).",
                 "Spoke-Quadrum",
                 MessageBoxButton.OK,

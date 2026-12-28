@@ -12,6 +12,7 @@
 #include <mmsystem.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <audioclientactivationparams.h>
 #include <endpointvolume.h>
 #include <dwmapi.h>
 #include <d3d11.h>
@@ -2156,6 +2157,78 @@ static void build_aac_lc_asc(int32_t sample_rate, int32_t channels, uint8_t out_
     out_asc[1] = static_cast<uint8_t>(bits & 0xFF);
 }
 
+// Windows calls it from a thread of its own, so it has to be agile
+struct AudioActivation final : IActivateAudioInterfaceCompletionHandler, IAgileObject {
+    LONG refs = 1;
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ~AudioActivation() { CloseHandle(done); }
+
+    STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
+        if (iid == __uuidof(IAgileObject)) {
+            *out = static_cast<IAgileObject *>(this);
+        } else if (iid == __uuidof(IUnknown) || iid == __uuidof(IActivateAudioInterfaceCompletionHandler)) {
+            *out = static_cast<IActivateAudioInterfaceCompletionHandler *>(this);
+        } else {
+            *out = nullptr;
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override {
+        const LONG left = InterlockedDecrement(&refs);
+        if (left == 0) delete this;
+        return left;
+    }
+    STDMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation *) override {
+        SetEvent(done);
+        return S_OK;
+    }
+};
+
+extern "C++" { // they return C++ classes
+
+// Everything this PC plays except this program, so that nobody hears their own voice come back. Windows 11 only.
+static ComPtr<IAudioClient> activate_loopback_without_own_process() {
+    AUDIOCLIENT_ACTIVATION_PARAMS params = {};
+    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    params.ProcessLoopbackParams.TargetProcessId = GetCurrentProcessId();
+    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+    PROPVARIANT blob = {};
+    blob.vt = VT_BLOB;
+    blob.blob.cbSize = sizeof(params);
+    blob.blob.pBlobData = reinterpret_cast<BYTE *>(&params);
+
+    ComPtr<AudioActivation> handler;
+    handler.Attach(new AudioActivation());
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    if (FAILED(ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &blob, handler.Get(), &operation))
+        || WaitForSingleObject(handler->done, 2000) != WAIT_OBJECT_0) {
+        return nullptr;
+    }
+    HRESULT result = E_FAIL;
+    ComPtr<IUnknown> unknown;
+    ComPtr<IAudioClient> client;
+    if (FAILED(operation->GetActivateResult(&result, &unknown)) || FAILED(result) || FAILED(unknown.As(&client))) {
+        return nullptr;
+    }
+    return client;
+}
+
+static ComPtr<IMMDevice> default_audio_device(EDataFlow flow, ERole role) {
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+            reinterpret_cast<void **>(enumerator.GetAddressOf())))
+        || FAILED(enumerator->GetDefaultAudioEndpoint(flow, role, &device))) {
+        return nullptr;
+    }
+    return device;
+}
+
+} // extern "C++"
+
 } // namespace
 
 struct OpenUUWinAacEncoder {
@@ -2186,6 +2259,7 @@ struct OpenUUWasapiLoopback {
     ComPtr<IAudioEndpointVolume> endpointVolume;
     bool didMuteHost = false;
     bool started = false;
+    bool excludesOwnProcess = false;
 };
 
 struct OpenUUWaveOutPlayer {
@@ -2616,29 +2690,8 @@ OPENUU_MEDIA_API int32_t openuu_aac_decoder_decode_pcm16(
     return totalSamples;
 }
 
-OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_loopback_create(uint8_t mute_host_speakers) {
-    ensure_mf_started();
-
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    HRESULT hr = CoCreateInstance(
-        kClsidMMDeviceEnumerator,
-        nullptr,
-        CLSCTX_ALL,
-        kIidIMMDeviceEnumerator,
-        reinterpret_cast<void **>(enumerator.GetAddressOf())
-    );
-    if (FAILED(hr) || !enumerator) return nullptr;
-
-    ComPtr<IMMDevice> device;
-    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !device) {
-        return nullptr;
-    }
-
-    ComPtr<IAudioClient> audioClient;
-    if (FAILED(device->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void **>(audioClient.GetAddressOf()))) || !audioClient) {
-        return nullptr;
-    }
-
+// Starts the capture as 48 kHz stereo S16LE; Windows converts from what the device uses
+static OpenUUWasapiLoopback *start_capture(const ComPtr<IAudioClient> &audioClient, DWORD streamFlags) {
     WAVEFORMATEX wfx = {};
     wfx.wFormatTag = WAVE_FORMAT_PCM;
     wfx.nChannels = 2;
@@ -2647,35 +2700,44 @@ OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_loopback_create(uint8_t mut
     wfx.nBlockAlign = 4;
     wfx.nAvgBytesPerSec = 48000 * 4;
 
-    // 40ms low-latency loopback buffer with kernel resampler to canonical 48kHz stereo S16LE
     const REFERENCE_TIME hnsBufferDuration = 40 * 10000;
-    hr = audioClient->Initialize(
-        AUDCLNT_SHAREMODE_SHARED,
-        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-        hnsBufferDuration,
-        0,
-        &wfx,
-        nullptr
-    );
-    if (FAILED(hr)) {
-        return nullptr;
-    }
-
     ComPtr<IAudioCaptureClient> captureClient;
-    if (FAILED(audioClient->GetService(kIidIAudioCaptureClient, reinterpret_cast<void **>(captureClient.GetAddressOf()))) || !captureClient) {
-        return nullptr;
-    }
-
-    if (FAILED(audioClient->Start())) {
+    if (!audioClient
+        || FAILED(audioClient->Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            streamFlags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            hnsBufferDuration, 0, &wfx, nullptr))
+        || FAILED(audioClient->GetService(kIidIAudioCaptureClient, reinterpret_cast<void **>(captureClient.GetAddressOf())))
+        || FAILED(audioClient->Start())) {
         return nullptr;
     }
 
     auto *cap = new OpenUUWasapiLoopback();
-    cap->device = device;
     cap->audioClient = audioClient;
     cap->captureClient = captureClient;
     cap->started = true;
+    return cap;
+}
 
+OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_loopback_create(uint8_t mute_host_speakers) {
+    ensure_mf_started();
+
+    ComPtr<IMMDevice> device = default_audio_device(eRender, eConsole);
+    if (!device) return nullptr;
+
+    OpenUUWasapiLoopback *cap = start_capture(activate_loopback_without_own_process(), AUDCLNT_STREAMFLAGS_LOOPBACK);
+    if (cap) {
+        cap->excludesOwnProcess = true;
+    } else {
+        ComPtr<IAudioClient> audioClient;
+        if (FAILED(device->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void **>(audioClient.GetAddressOf())))) {
+            return nullptr;
+        }
+        cap = start_capture(audioClient, AUDCLNT_STREAMFLAGS_LOOPBACK);
+        if (!cap) return nullptr;
+    }
+
+    cap->device = device;
     device->Activate(
         kIidIAudioEndpointVolume,
         CLSCTX_ALL,
@@ -2686,6 +2748,34 @@ OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_loopback_create(uint8_t mut
     if (mute_host_speakers != 0) {
         openuu_wasapi_loopback_set_mute_host(cap, 1);
     }
+    return cap;
+}
+
+OPENUU_MEDIA_API uint8_t openuu_wasapi_loopback_excludes_own_process(const OpenUUWasapiLoopback *cap) {
+    return cap && cap->excludesOwnProcess ? 1 : 0;
+}
+
+OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_microphone_create(void) {
+    ensure_mf_started();
+
+    ComPtr<IMMDevice> device = default_audio_device(eCapture, eCommunications);
+    ComPtr<IAudioClient> audioClient;
+    if (!device
+        || FAILED(device->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void **>(audioClient.GetAddressOf())))) {
+        return nullptr;
+    }
+
+    // "Communications" lets Windows and the microphone's driver take the speakers' sound out, where they can
+    ComPtr<IAudioClient2> communications;
+    if (SUCCEEDED(audioClient.As(&communications))) {
+        AudioClientProperties properties = {};
+        properties.cbSize = sizeof(properties);
+        properties.eCategory = AudioCategory_Communications;
+        communications->SetClientProperties(&properties);
+    }
+
+    OpenUUWasapiLoopback *cap = start_capture(audioClient, 0);
+    if (cap) cap->device = device;
     return cap;
 }
 
@@ -2724,6 +2814,7 @@ OPENUU_MEDIA_API int32_t openuu_wasapi_loopback_read_pcm16(
         HRESULT hr = cap->captureClient->GetNextPacketSize(&packetLength);
         if (FAILED(hr)) return -2;
         if (packetLength == 0) break;
+        if (framesWritten > 0 && packetLength > static_cast<UINT32>(max_frames - framesWritten)) break; // whole at the next read
 
         BYTE *data = nullptr;
         UINT32 numFrames = 0;

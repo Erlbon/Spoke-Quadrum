@@ -21,6 +21,9 @@ public sealed class HostStatusWindow : Window
     private readonly TextBlock _statusText;
     private readonly TextBox _webUrlBox;
     private readonly CheckBox _webToggle;
+    private readonly TalkButton _talk;
+    private readonly TextBlock _talkText;
+    private int _listeners;
     private readonly int _preferredWebPort;
     private QuadrumWebViewerServer? _webServer;
 
@@ -32,17 +35,31 @@ public sealed class HostStatusWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SetResourceReference(BackgroundProperty, "QuadrumSurface");
-        SetResourceReference(ForegroundProperty, "QuadrumText");
+        SetResourceReference(StyleProperty, "RodaDialog");
 
         int port = options.Port is >= 1 and <= 65535
             ? options.Port
             : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
         _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
-        _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir());
+        _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir()) { OffersVoice = true };
         _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
+        _talkText = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        _talk = CreateTalkButton();
+        _talk.TalkingChanged += talking =>
+        {
+            _server.SetTalking(talking);
+            ShowVoice();
+        };
+        _talk.RefusedRemotePress += () => _talkText.Text = "Only the person at this computer can turn its microphone on.";
+
+        _server.OnVoiceChanged = () => Dispatcher.BeginInvoke(ShowVoice);
+        _server.OnMicrophoneFailed = () => Dispatcher.BeginInvoke(() =>
+        {
+            _talk.TurnOff();
+            TalkButton.ShowMicrophoneFailed(this);
+        });
         _server.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
         try
         {
@@ -93,7 +110,6 @@ public sealed class HostStatusWindow : Window
             IsReadOnly = true,
             Visibility = Visibility.Collapsed,
             FontFamily = new FontFamily("Consolas, Courier New"),
-            Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 0, 0, 6),
         };
         AutomationProperties.SetName(_webUrlBox, "LAN browser viewer URL");
@@ -133,6 +149,8 @@ public sealed class HostStatusWindow : Window
         root.Children.Add(_webUrlBox);
         if (options.WebPort > 0) SyncWebServer();
 
+        root.Children.Add(CreateTalkRow());
+        ShowVoice();
         root.Children.Add(_statusText);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -141,7 +159,6 @@ public sealed class HostStatusWindow : Window
             Content = "Copy PIN",
             MinWidth = 92,
             Margin = new Thickness(0, 0, 8, 0),
-            Padding = new Thickness(10, 5, 10, 5),
         };
         AutomationProperties.SetName(copyPin, "Copy PIN");
         copyPin.Click += (_, _) =>
@@ -154,7 +171,6 @@ public sealed class HostStatusWindow : Window
         {
             Content = "Stop sharing",
             MinWidth = 104,
-            Padding = new Thickness(10, 5, 10, 5),
         };
         AutomationProperties.SetName(stop, "Stop sharing");
         stop.Click += (_, _) => Close();
@@ -171,12 +187,60 @@ public sealed class HostStatusWindow : Window
         };
     }
 
+    private TalkButton CreateTalkButton()
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Margin = new Thickness(0, 0, 7, 0),
+        };
+        icon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, "IconMicrophone");
+        icon.SetResourceReference(StyleProperty, "BarIcon");
+        var button = new TalkButton
+        {
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, new TextBlock() } },
+            Height = 36,
+            MinWidth = 184, // the same with either text
+            ToolTip = "Hold to talk. Click to leave it on.",
+        };
+        AutomationProperties.SetName(button, "Microphone");
+        return button;
+    }
+
+    private UIElement CreateTalkRow()
+    {
+        AutomationProperties.SetLiveSetting(_talkText, AutomationLiveSetting.Polite);
+        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 8) };
+        row.Children.Add(_talk);
+        row.Children.Add(_talkText);
+        var rule = new Border { Height = 4, BorderThickness = new Thickness(0, 1, 0, 1), Margin = new Thickness(0, 6, 0, 0) };
+        rule.SetResourceReference(Border.BorderBrushProperty, "QuadrumDoubleLine");
+        return new StackPanel { Children = { rule, row } };
+    }
+
+    private void ShowVoice()
+    {
+        int before = _listeners;
+        _listeners = _server.Listeners;
+        if (_listeners == 0 || _listeners > before) _talk.TurnOff(); // nobody new hears a microphone that was left on for another
+
+        _talk.IsEnabled = _listeners > 0;
+        ((TextBlock)((StackPanel)_talk.Content).Children[1]).Text = _talk.IsTalking ? "Your microphone is on" : "Hold to talk";
+        _talkText.Text = (_listeners > 0, _talk.IsTalking, _server.SomeoneTalks) switch
+        {
+            (false, _, _) => "You can talk when someone is connected",
+            (_, true, true) => "Both microphones are on",
+            (_, true, false) => "The other person hears you",
+            (_, false, true) => "The other person is talking",
+            _ => "Your microphone is off",
+        };
+    }
+
     private static void AddReadOnlyField(Panel parent, string label, string value, bool mono)
     {
         parent.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 4, 0, 2),
         });
@@ -186,7 +250,6 @@ public sealed class HostStatusWindow : Window
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = mono ? new FontFamily("Consolas, Courier New") : parent.GetValue(TextBlock.FontFamilyProperty) as FontFamily,
-            Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 0, 0, 6),
         };
         AutomationProperties.SetName(box, label);

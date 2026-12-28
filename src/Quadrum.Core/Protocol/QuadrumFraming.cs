@@ -10,6 +10,7 @@ public static class QuadrumFrameKind
     public const byte Control = 0x01;
     public const byte Video = 0x02;
     public const byte Audio = 0x03;
+    public const byte Voice = 0x04;          // a microphone, both ways; laid out as Audio
 }
 
 public sealed class RemoteWindowSummary
@@ -35,6 +36,8 @@ public sealed class ControlMessage
     public bool PreferHevc { get; set; }
     public bool AudioEnabled { get; set; }
     public bool MuteHost { get; set; }
+    public bool Voice { get; set; }          // "auth", "auth_ack": this side can talk and be talked to
+    public bool Talking { get; set; }        // "talk": this side's microphone is on
 
     public int X { get; set; }
     public int Y { get; set; }
@@ -120,14 +123,14 @@ public static class QuadrumFraming
         return WriteFrameAsync(stream, writeLock, QuadrumFrameKind.Video, buf, ct);
     }
 
-    public static Task WriteAudioAsync(Stream stream, SemaphoreSlim writeLock, EncodedAudioPacket pkt, CancellationToken ct)
+    public static Task WriteAudioAsync(Stream stream, SemaphoreSlim writeLock, EncodedAudioPacket pkt, CancellationToken ct, byte kind = QuadrumFrameKind.Audio)
     {
         byte[] buf = new byte[AudioHeaderBytes + pkt.Data.Length];
         buf[0] = pkt.Channels;
         BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(1, 4), pkt.SampleRate);
         BinaryPrimitives.WriteUInt64BigEndian(buf.AsSpan(5, 8), pkt.TimestampUs);
         Buffer.BlockCopy(pkt.Data, 0, buf, AudioHeaderBytes, pkt.Data.Length);
-        return WriteFrameAsync(stream, writeLock, QuadrumFrameKind.Audio, buf, ct);
+        return WriteFrameAsync(stream, writeLock, kind, buf, ct);
     }
 
     public static async Task<(byte Kind, byte[] Payload)?> ReadFrameAsync(Stream stream, CancellationToken ct, int maxPayloadBytes = MaxPayloadBytes)

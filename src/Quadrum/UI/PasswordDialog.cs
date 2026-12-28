@@ -1,14 +1,13 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace Quadrum.UI;
 
 /// <summary>Minimal Roda-styled password prompt for VNC servers that require a password. Never saved to disk (1810C).</summary>
 public sealed class PasswordDialog : Window
 {
-    private readonly PasswordBox _box = new() { MinWidth = 260, Margin = new Thickness(0, 8, 0, 12), Padding = new Thickness(6, 4, 6, 4) };
+    private readonly PasswordBox _box = new() { MinWidth = 260, Margin = new Thickness(0, 8, 0, 12) };
 
     public string? EnteredPassword { get; private set; }
 
@@ -18,10 +17,9 @@ public sealed class PasswordDialog : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        SetResourceReference(BackgroundProperty, "QuadrumSurface");
-        SetResourceReference(ForegroundProperty, "QuadrumText");
+        SetResourceReference(StyleProperty, "RodaDialog");
 
-        var ok = new Button { Content = "Connect", IsDefault = true, MinWidth = 84, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 5, 10, 5) };
+        var ok = new Button { Content = "Connect", IsDefault = true, MinWidth = 84, Margin = new Thickness(0, 0, 8, 0) };
         AutomationProperties.SetName(ok, "Connect");
         ok.Click += (_, _) =>
         {
@@ -29,7 +27,7 @@ public sealed class PasswordDialog : Window
             DialogResult = true;
         };
 
-        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84, Padding = new Thickness(10, 5, 10, 5) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 84 };
         AutomationProperties.SetName(cancel, "Cancel");
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };

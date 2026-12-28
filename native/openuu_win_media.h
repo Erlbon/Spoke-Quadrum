@@ -185,7 +185,14 @@ OPENUU_MEDIA_API int32_t openuu_aac_decoder_decode_pcm16(
 
 /// Start 48,000 Hz stereo S16LE WASAPI loopback capture on the default output endpoint,
 /// optionally muting the Host's physical speakers while preserving loopback audio capture.
+/// On Windows 11 the sound of this process itself is left out.
 OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_loopback_create(uint8_t mute_host_speakers);
+
+OPENUU_MEDIA_API uint8_t openuu_wasapi_loopback_excludes_own_process(const OpenUUWasapiLoopback *cap);
+
+/// Start the default communications microphone in the same format. Read and destroy it like a loopback capture.
+/// Null when there is no microphone, or when Windows does not let programs use it.
+OPENUU_MEDIA_API OpenUUWasapiLoopback *openuu_wasapi_microphone_create(void);
 
 OPENUU_MEDIA_API void openuu_wasapi_loopback_set_mute_host(
     OpenUUWasapiLoopback *cap,

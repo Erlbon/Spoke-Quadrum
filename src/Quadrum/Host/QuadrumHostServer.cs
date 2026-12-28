@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -7,6 +8,8 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Quadrum.Core;
 using Quadrum.Core.Protocol;
+using Quadrum.Media;
+using Quadrum.Peer;
 
 namespace Quadrum.Host;
 
@@ -21,6 +24,7 @@ public sealed class QuadrumHostServer : IDisposable
     private static readonly TimeSpan TlsHandshakeTime = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan SignInTime = TimeSpan.FromMinutes(5); // a person compares the fingerprint and types the PIN
     private const int MaxSignInFrameBytes = 4096;
+    private const int VoiceTailMs = 500; // the player still has this much to play after the last packet
 
     private readonly X509Certificate2 _certificate;
     private readonly string _fingerprint;
@@ -30,6 +34,9 @@ public sealed class QuadrumHostServer : IDisposable
     private readonly HostInputInjector _input = new();
     private readonly Func<int, int, int, byte[], bool>? _syntheticFrameGenerator;
     private readonly CancellationTokenSource _cts = new();
+    private readonly ConcurrentDictionary<object, VoiceSession> _voiceSessions = new();
+    private readonly Microphone _microphone = new();
+    private long _lastVoiceMs = -VoiceTailMs;
 
     private readonly PinAttemptLimiter _pinLimiter = new();
     private readonly SignInSlots _signInSlots = new();
@@ -42,6 +49,21 @@ public sealed class QuadrumHostServer : IDisposable
     public string Pin => _pin;
     public Action? OnRequestSas { get => _input.OnRequestSas; set => _input.OnRequestSas = value; }
     public Action<string>? OnStatus { get; set; }
+
+    /// <summary>Off for the service: nobody at this PC would see that they are being talked to or heard.</summary>
+    public bool OffersVoice { get; init; }
+
+    public int Listeners => _voiceSessions.Count;
+    public bool SomeoneTalks => _voiceSessions.Values.Any(s => s.Talks);
+    public Action? OnVoiceChanged { get; set; }
+    public Action? OnMicrophoneFailed { get; set; }
+
+    private sealed class VoiceSession(Action<EncodedAudioPacket> send, Action<bool> tellTalking)
+    {
+        public volatile bool Talks;
+        public Action<EncodedAudioPacket> Send => send;
+        public Action<bool> TellTalking => tellTalking;
+    }
 
     public QuadrumHostServer(
         IPAddress bindAddress,
@@ -57,6 +79,29 @@ public sealed class QuadrumHostServer : IDisposable
         _pin = string.IsNullOrWhiteSpace(pin) ? QuadrumTlsIdentity.GeneratePin() : pin.Trim();
         _syntheticFrameGenerator = syntheticFrameGenerator;
         _listener = new TcpListener(bindAddress, port);
+        _microphone.OnVoice = SendVoice;
+        _microphone.OnFailed = () =>
+        {
+            TellTalking(false);
+            OnMicrophoneFailed?.Invoke();
+        };
+    }
+
+    /// <summary>Turns this PC's microphone on or off for everyone who is connected.</summary>
+    public void SetTalking(bool talking)
+    {
+        _microphone.Set(talking);
+        TellTalking(talking);
+    }
+
+    internal void TellTalking(bool talking)
+    {
+        foreach (var session in _voiceSessions.Values) session.TellTalking(talking);
+    }
+
+    internal void SendVoice(EncodedAudioPacket packet)
+    {
+        foreach (var session in _voiceSessions.Values) session.Send(packet);
     }
 
     public void Start()
@@ -170,6 +215,7 @@ public sealed class QuadrumHostServer : IDisposable
                 Type = "auth_ack",
                 Accepted = true,
                 HostName = _hostName,
+                Voice = OffersVoice,
             }, signInCt).ConfigureAwait(false);
             slot.Dispose();
 
@@ -177,7 +223,14 @@ public sealed class QuadrumHostServer : IDisposable
 
             CancellationTokenSource? streamCts = null;
             Task? streamTask = null;
-            using var audio = new HostAudioStreamer();
+            using var audio = new AudioStreamer(
+                AudioSource.ComputerSound,
+                ownVoicePlays: () => Environment.TickCount64 - Volatile.Read(ref _lastVoiceMs) < VoiceTailMs);
+            using var voicePlayer = new AudioStreamPlayer();
+            var voice = new VoiceSession(
+                send: pkt => _ = QuadrumFraming.WriteAudioAsync(ssl, writeLock, pkt, ct, QuadrumFrameKind.Voice).ContinueWith(_ => { }, TaskScheduler.Default),
+                tellTalking: talking => _ = QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "talk", Talking = talking }, ct)
+                    .ContinueWith(_ => { }, TaskScheduler.Default));
             audio.OnEncodedAudio = pkt =>
             {
                 _ = QuadrumFraming.WriteAudioAsync(ssl, writeLock, pkt, ct).ContinueWith(_ => { }, TaskScheduler.Default);
@@ -196,10 +249,21 @@ public sealed class QuadrumHostServer : IDisposable
 
             try
             {
+                if (OffersVoice && auth.Voice)
+                {
+                    _voiceSessions[ssl] = voice;
+                    OnVoiceChanged?.Invoke();
+                }
+
                 while (!ct.IsCancellationRequested)
                 {
                     var frame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
                     if (frame == null) break;
+                    if (frame.Value.Kind == QuadrumFrameKind.Voice && voice.Talks)
+                    {
+                        Volatile.Write(ref _lastVoiceMs, Environment.TickCount64);
+                        voicePlayer.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
+                    }
                     if (frame.Value.Kind != QuadrumFrameKind.Control) continue;
                     var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
                     if (msg == null) continue;
@@ -238,6 +302,11 @@ public sealed class QuadrumHostServer : IDisposable
                             else audio.Stop();
                             break;
 
+                        case "talk" when _voiceSessions.ContainsKey(ssl):
+                            voice.Talks = msg.Talking;
+                            OnVoiceChanged?.Invoke();
+                            break;
+
                         case "request_keyframe":
                             forceKeyframe.Value = true;
                             break;
@@ -262,6 +331,7 @@ public sealed class QuadrumHostServer : IDisposable
             finally
             {
                 _input.EndSession(ssl);
+                if (_voiceSessions.TryRemove(ssl, out _)) OnVoiceChanged?.Invoke();
                 StopVideoStream();
                 audio.Stop();
             }
@@ -416,6 +486,7 @@ public sealed class QuadrumHostServer : IDisposable
         _cts.Cancel();
         try { _listener.Stop(); } catch { }
         try { _acceptTask?.Wait(500); } catch { }
+        _microphone.Dispose();
         _input.Dispose();
         _certificate.Dispose();
         _cts.Dispose();
