@@ -158,6 +158,17 @@
         </Setter>
     </Style>
 
+    <Style TargetType="Hyperlink">
+        <Setter Property="Foreground" Value="{DynamicResource QuadrumAccent}" />
+        <Setter Property="TextDecorations" Value="{x:Null}" />
+        <Setter Property="ToolTip" Value="{Binding NavigateUri, RelativeSource={RelativeSource Self}}" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="TextDecorations" Value="Underline" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <Style TargetType="ToolTip">
         <Setter Property="Foreground" Value="{DynamicResource QuadrumText}" />
         <Setter Property="FontFamily" Value="{StaticResource QuadrumFont}" />

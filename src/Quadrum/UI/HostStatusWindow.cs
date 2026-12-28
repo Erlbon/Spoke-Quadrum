@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using Quadrum.Core;
 using Quadrum.Host;
@@ -153,6 +154,10 @@ public sealed class HostStatusWindow : Window
         ShowVoice();
         root.Children.Add(_statusText);
 
+        var about = new Hyperlink(new Run("About Quadrum"));
+        about.Click += (_, _) => new AboutWindow(this).ShowDialog();
+        var aboutText = new TextBlock(about) { VerticalAlignment = VerticalAlignment.Center };
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var copyPin = new Button
         {
@@ -177,7 +182,7 @@ public sealed class HostStatusWindow : Window
 
         buttons.Children.Add(copyPin);
         buttons.Children.Add(stop);
-        root.Children.Add(buttons);
+        root.Children.Add(new DockPanel { Children = { aboutText, buttons } });
         Content = root;
 
         Closed += (_, _) =>

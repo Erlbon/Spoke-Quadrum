@@ -33,6 +33,7 @@
         <Geometry x:Key="IconScaleActual">M2.5,5.5 l1.5,-1 v7 M8,6.5 v0.5 M8,9.5 v0.5 M11,5.5 l1.5,-1 v7</Geometry>
         <Geometry x:Key="IconFullScreen">M2,6 v-4 h4 M10,2 h4 v4 M14,10 v4 h-4 M6,14 h-4 v-4</Geometry>
         <Geometry x:Key="IconWindowed">M6,2 v4 h-4 M14,6 h-4 v-4 M10,14 v-4 h4 M2,10 h4 v4</Geometry>
+        <Geometry x:Key="IconAbout">M8,1.5 a6.5,6.5 0 1 1 -0.01,0 z M8,7.2 v4.3 M8,4.6 v0.3</Geometry>
         <Geometry x:Key="IconDisconnect">M3.6,8.4 l4,4 l-1.2,1.2 a2.83,2.83 0 0 1 -4,-4 z M2.4,13.6 l-1.4,1.4 M5.2,10 l1.6,-1.6 M6,10.8 l1.6,-1.6 M8.4,3.6 l4,4 l1.2,-1.2 a2.83,2.83 0 0 0 -4,-4 z M13.6,2.4 l1.4,-1.4</Geometry>
     </Window.Resources>
 
@@ -186,6 +187,13 @@
                                 AutomationProperties.Name="Full screen"
                                 Click="FullScreenButton_Click">
                             <Path Data="{StaticResource IconFullScreen}" Style="{DynamicResource BarIcon}" />
+                        </Button>
+                        <Button x:Name="AboutButton"
+                                ToolTip="About Quadrum"
+                                Style="{DynamicResource BarButton}"
+                                AutomationProperties.Name="About Quadrum"
+                                Click="AboutButton_Click">
+                            <Path Data="{StaticResource IconAbout}" Style="{DynamicResource BarIcon}" />
                         </Button>
                         <Button x:Name="DisconnectButton"
                                 ToolTip="Disconnect"

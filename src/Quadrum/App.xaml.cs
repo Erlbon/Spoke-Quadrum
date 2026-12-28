@@ -29,9 +29,12 @@ public partial class App : Application
         Window win;
         try
         {
-            win = _options.RunMode == QuadrumRunMode.Host
-                ? new HostStatusWindow(_options)
-                : new ViewerWindow(_options);
+            win = _options.RunMode switch
+            {
+                QuadrumRunMode.About => new AboutWindow(owner: null),
+                QuadrumRunMode.Host => new HostStatusWindow(_options),
+                _ => new ViewerWindow(_options),
+            };
         }
         catch (SocketException ex) when (_options.RunMode == QuadrumRunMode.Host)
         {
