@@ -35,11 +35,7 @@ public sealed class HostStatusWindow : Window
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.CanMinimize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        SetResourceReference(BackgroundProperty, "QuadrumSurface");
-        SetResourceReference(ForegroundProperty, "QuadrumText");
-        FontFamily = new FontFamily("Jost, Segoe UI, sans-serif");
-        Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/Quadrum;component/Themes/Buttons.xaml", UriKind.Relative) });
-        var raised = (Style)Resources["RodaRaisedButton"];
+        SetResourceReference(StyleProperty, "RodaDialog");
 
         int port = options.Port is >= 1 and <= 65535
             ? options.Port
@@ -114,7 +110,6 @@ public sealed class HostStatusWindow : Window
             IsReadOnly = true,
             Visibility = Visibility.Collapsed,
             FontFamily = new FontFamily("Consolas, Courier New"),
-            Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 0, 0, 6),
         };
         AutomationProperties.SetName(_webUrlBox, "LAN browser viewer URL");
@@ -162,11 +157,8 @@ public sealed class HostStatusWindow : Window
         var copyPin = new Button
         {
             Content = "Copy PIN",
-            Style = raised,
-            Focusable = true,
             MinWidth = 92,
             Margin = new Thickness(0, 0, 8, 0),
-            Padding = new Thickness(10, 5, 10, 5),
         };
         AutomationProperties.SetName(copyPin, "Copy PIN");
         copyPin.Click += (_, _) =>
@@ -178,10 +170,7 @@ public sealed class HostStatusWindow : Window
         var stop = new Button
         {
             Content = "Stop sharing",
-            Style = raised,
-            Focusable = true,
             MinWidth = 104,
-            Padding = new Thickness(10, 5, 10, 5),
         };
         AutomationProperties.SetName(stop, "Stop sharing");
         stop.Click += (_, _) => Close();
@@ -202,18 +191,15 @@ public sealed class HostStatusWindow : Window
     {
         var icon = new System.Windows.Shapes.Path
         {
-            Data = (Geometry)Resources["IconMicrophone"],
-            Style = (Style)Resources["BarIcon"],
             Margin = new Thickness(0, 0, 7, 0),
         };
+        icon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, "IconMicrophone");
+        icon.SetResourceReference(StyleProperty, "BarIcon");
         var button = new TalkButton
         {
             Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, new TextBlock() } },
-            Style = (Style)Resources[typeof(TalkButton)],
-            Focusable = true,
             Height = 36,
             MinWidth = 184, // the same with either text
-            FontSize = 14,
             ToolTip = "Hold to talk. Click to leave it on.",
         };
         AutomationProperties.SetName(button, "Microphone");
@@ -254,7 +240,7 @@ public sealed class HostStatusWindow : Window
         parent.Children.Add(new TextBlock
         {
             Text = label,
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 4, 0, 2),
         });
@@ -264,7 +250,6 @@ public sealed class HostStatusWindow : Window
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             FontFamily = mono ? new FontFamily("Consolas, Courier New") : parent.GetValue(TextBlock.FontFamilyProperty) as FontFamily,
-            Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 0, 0, 6),
         };
         AutomationProperties.SetName(box, label);

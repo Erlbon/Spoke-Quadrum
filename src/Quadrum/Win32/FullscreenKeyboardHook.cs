@@ -10,7 +10,7 @@ public readonly record struct InterceptedKeyEventArgs(uint VirtualKeyCode, bool 
 
 /// <summary>
 /// Installs a Win32 <c>WH_KEYBOARD_LL</c> hook ONLY while the viewer is in full screen with its
-/// chrome tucked (never while windowed or idle). Forwards Windows shell shortcuts to the remote
+/// chrome tucked, or an RDP session's window is active (never while idle). Forwards Windows shell shortcuts to the remote
 /// session for VNC / Quadrum Peer and catches <c>Ctrl+Alt+Home</c> across all protocols (including
 /// native RDP child HWNDs) to hand keys and bars back to Roda (card 2564A).
 /// </summary>

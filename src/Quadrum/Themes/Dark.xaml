@@ -19,6 +19,7 @@
     <GradientStop Color="#1C2333" Offset="1" />
   </LinearGradientBrush>
   <SolidColorBrush x:Key="QuadrumButtonEdge" Color="#3B4760" />
+  <SolidColorBrush x:Key="QuadrumFieldBg" Color="#12171F" />
   <SolidColorBrush x:Key="QuadrumSurface" Color="#171C27" />
   <SolidColorBrush x:Key="QuadrumStripBg" Color="#1A202D" />
   <SolidColorBrush x:Key="QuadrumText" Color="#E6E9EF" />

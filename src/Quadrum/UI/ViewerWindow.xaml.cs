@@ -86,14 +86,7 @@ public partial class ViewerWindow : Window
             RetryRdp();
         };
 
-        _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(() =>
-        {
-            if (!_isFullScreen) return;
-            if (ChromeHost.Visibility == Visibility.Visible)
-                TuckFullScreenChrome();
-            else
-                RevealFullScreenChrome();
-        });
+        _keyboardHook.ReleaseToRodaRequested += () => Dispatcher.BeginInvoke(MoveKeyboardToOrFromBar);
         _keyboardHook.KeyIntercepted += args => Dispatcher.BeginInvoke(() => ForwardHookKey(args.VirtualKeyCode, args.IsUp));
 
         Title = options.SingleApp && !string.IsNullOrWhiteSpace(options.MachineBadge)
@@ -394,7 +387,7 @@ public partial class ViewerWindow : Window
         var trustStore = new TrustedHostStore(_options.ResolveConfigDir());
         _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
-            MessageBox.Show(this, reason, "Spoke-Quadrum", MessageBoxButton.OK, MessageBoxImage.Information));
+            MessageDialog.Show(this, reason));
         _quadrumClient.VoiceChanged += () => Dispatcher.BeginInvoke(OnVoiceChanged);
         _quadrumClient.MicrophoneFailed += () => Dispatcher.BeginInvoke(() =>
         {
@@ -691,6 +684,7 @@ public partial class ViewerWindow : Window
     internal void SetFullScreen(bool enable)
     {
         if (_isFullScreen == enable) return;
+        if (ChromeHost.IsKeyboardFocusWithin) GiveKeyboardToSession(); // the bar moves to another window
         _isFullScreen = enable;
 
         if (enable)
@@ -793,6 +787,44 @@ public partial class ViewerWindow : Window
         UpdateFullScreenKeyCapture();
     }
 
+    private Button[] BarButtons =>
+    [
+        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, FullScreenButton, DisconnectButton,
+        ReconnectNowButton, StopReconnectButton,
+    ];
+
+    private static bool IsBarShortcut(Key key) =>
+        key == Key.Home && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt);
+
+    /// <summary>2564A: Ctrl+Alt+Home shows the bar and gives it the keyboard; again, or Esc, gives it back to the session.</summary>
+    private void MoveKeyboardToOrFromBar()
+    {
+        if (ChromeHost.IsKeyboardFocusWithin)
+        {
+            GiveKeyboardToSession();
+            TuckFullScreenChrome();
+            return;
+        }
+        if (_isFullScreen) RevealFullScreenChrome();
+        foreach (var button in BarButtons) button.Focusable = true;
+        BarButtons.First(b => b.IsVisible).Focus();
+    }
+
+    private void GiveKeyboardToSession() => (_terminalControl ?? _rdpHost?.Element ?? ViewportGrid).Focus();
+
+    private void Viewport_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!ViewportGrid.IsKeyboardFocusWithin) return;
+        foreach (var button in BarButtons) button.Focusable = false;
+    }
+
+    private void ChromeHost_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape && !IsBarShortcut(ActualKey(e))) return;
+        MoveKeyboardToOrFromBar();
+        e.Handled = true;
+    }
+
     private void TuckFullScreenChrome()
     {
         _chromeAutoHideTimer.Stop();
@@ -819,7 +851,7 @@ public partial class ViewerWindow : Window
     private void OnChromeAutoHideTick(object? sender, EventArgs e)
     {
         _chromeAutoHideTimer.Stop();
-        if (_isFullScreen && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
+        if (_isFullScreen && !ChromeHost.IsMouseOver && !ChromeHost.IsKeyboardFocusWithin && ReconnectStrip.Visibility != Visibility.Visible && _openMenuCount == 0)
             TuckFullScreenChrome();
     }
 
@@ -847,8 +879,8 @@ public partial class ViewerWindow : Window
         {
             _rdpHost.SetFullScreenKeyboardCapture(captureActive);
             // For RDP, native mstscax captures Windows keys under KeyboardHookMode=2 + FullScreen=true;
-            // the hook only watches Ctrl+Alt+Home so Roda always reclaims keys/bars even over the child HWND.
-            FlushReleasedHookKeys(_keyboardHook.SetEngaged(captureActive, captureSystemKeys: false));
+            // the hook only watches Ctrl+Alt+Home, also in a window: the control's child HWND keeps all keys from WPF.
+            FlushReleasedHookKeys(_keyboardHook.SetEngaged(IsActive, captureSystemKeys: false));
         }
         else
         {
@@ -890,6 +922,7 @@ public partial class ViewerWindow : Window
 
     private void TrackContextMenu(ContextMenu menu)
     {
+        bool barHasKeyboard = ChromeHost.IsKeyboardFocusWithin;
         menu.Opened += (_, _) =>
         {
             _openMenuCount++;
@@ -898,6 +931,8 @@ public partial class ViewerWindow : Window
         menu.Closed += (_, _) =>
         {
             _openMenuCount = Math.Max(0, _openMenuCount - 1);
+            // in full screen the bar is a window of its own, and WPF gives the keyboard back to this one
+            if (barHasKeyboard) Dispatcher.BeginInvoke(() => menu.PlacementTarget.Focus(), DispatcherPriority.Input);
             if (_isFullScreen && _openMenuCount == 0 && !ChromeHost.IsMouseOver && ReconnectStrip.Visibility != Visibility.Visible)
             {
                 _chromeAutoHideTimer.Stop();
@@ -1279,17 +1314,9 @@ public partial class ViewerWindow : Window
     {
         Key key = ActualKey(e);
 
-        // 2564A: Ctrl+Alt+Home releases full screen / reveals Roda's bars and keys
-        if (key == Key.Home &&
-            (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == (ModifierKeys.Control | ModifierKeys.Alt))
+        if (IsBarShortcut(key))
         {
-            if (_isFullScreen)
-            {
-                if (ChromeHost.Visibility == Visibility.Visible)
-                    TuckFullScreenChrome();
-                else
-                    RevealFullScreenChrome();
-            }
+            MoveKeyboardToOrFromBar();
             e.Handled = true;
             return;
         }

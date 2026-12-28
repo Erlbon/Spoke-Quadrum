@@ -35,6 +35,8 @@
     <ProjectReference Include="..\Roda.TerminalCore\Roda.TerminalCore.csproj" />
     <!-- The dark and the light icon follow Windows' setting (WindowIcon). -->
     <EmbeddedResource Include="Quadrum.ico;Quadrum-light.ico" LogicalName="%(Filename)%(Extension)" />
+    <Resource Include="Fonts\*.ttf" />
+    <None Include="Fonts\*-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Quadrum.Tests" />
   </ItemGroup>
 

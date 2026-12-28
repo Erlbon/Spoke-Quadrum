@@ -42,6 +42,9 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 
 Move the mouse to the top edge, or press **Ctrl+Alt+Home**, to see the strip in full screen.
 
+You can also use the strip without a mouse, in a window and in full screen. Press **Ctrl+Alt+Home**, choose a button with **Tab**
+or the arrow keys, and press **Space** or **Enter**. **Esc** takes you back to the other computer.
+
 If the connection stops, the last picture stays and goes dark. Quadrum tries again for 2 minutes. Press
 **Reconnect now** to try at once, or **Stop** to give up.
 

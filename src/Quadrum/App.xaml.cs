@@ -23,10 +23,8 @@ public partial class App : Application
         string themeUri = _options.ParsedTheme == ViewerTheme.Dark
             ? "Themes/Dark.xaml"
             : "Themes/MetalLight.xaml";
-        Resources.MergedDictionaries.Add(new ResourceDictionary
-        {
-            Source = new Uri(themeUri, UriKind.Relative),
-        });
+        foreach (string uri in new[] { themeUri, "Themes/Controls.xaml" })
+            Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(uri, UriKind.Relative) });
 
         Window win;
         try
@@ -37,7 +35,7 @@ public partial class App : Application
         }
         catch (SocketException ex) when (_options.RunMode == QuadrumRunMode.Host)
         {
-            MessageBox.Show(QuadrumHostServer.PortErrorText(_options.Port, ex), "Spoke-Quadrum", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageDialog.Show(null, QuadrumHostServer.PortErrorText(_options.Port, ex));
             ExitCode = QuadrumExitCodes.ConnectFailed;
             Shutdown();
             return;

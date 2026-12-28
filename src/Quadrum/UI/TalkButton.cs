@@ -76,14 +76,8 @@ public sealed class TalkButton : Button
     /// <summary>Quadrum could not open a microphone: says so, with the way to Windows' setting for it.</summary>
     public static void ShowMicrophoneFailed(Window owner)
     {
-        var answer = MessageBox.Show(
-            owner,
-            "Quadrum cannot use a microphone on this PC. None is connected, or Windows does not let programs use it.\n\n"
-                + "Do you want to open Windows' settings for the microphone?",
-            "Spoke-Quadrum",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
-        if (answer != MessageBoxResult.Yes) return;
+        if (!MessageDialog.Show(owner, "Quadrum cannot use a microphone on this PC. None is connected, or Windows does not let programs use it.",
+                action: "Open microphone settings", cancel: "Close")) return;
         try { Process.Start(new ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true }); }
         catch (Win32Exception) { } // a Windows without its Settings app
     }

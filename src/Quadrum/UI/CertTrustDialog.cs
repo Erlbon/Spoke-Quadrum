@@ -27,15 +27,15 @@ public sealed class CertTrustDialog : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         MaxWidth = 540;
-        SetResourceReference(BackgroundProperty, "QuadrumSurface");
-        SetResourceReference(ForegroundProperty, "QuadrumText");
+        SetResourceReference(StyleProperty, "RodaDialog");
 
         var root = new StackPanel { Margin = new Thickness(18) };
 
         if (changed)
         {
-            var warnBanner = new Border
+            var warnBanner = new CutBorder
             {
+                CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Color.FromRgb(166, 40, 40)),
                 Padding = new Thickness(12, 10, 12, 10),
                 Margin = new Thickness(0, 0, 0, 12),
@@ -48,7 +48,7 @@ public sealed class CertTrustDialog : Window
                             Text = "This computer's certificate changed",
                             Foreground = Brushes.White,
                             FontWeight = FontWeights.SemiBold,
-                            FontSize = 14,
+                            FontSize = 15,
                         },
                         new TextBlock
                         {
@@ -70,7 +70,7 @@ public sealed class CertTrustDialog : Window
             {
                 Text = $"First time connecting to {machineName}",
                 FontWeight = FontWeights.SemiBold,
-                FontSize = 14,
+                FontSize = 15,
                 Margin = new Thickness(0, 0, 0, 6),
             });
             root.Children.Add(new TextBlock
@@ -87,7 +87,7 @@ public sealed class CertTrustDialog : Window
             root.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 4, 0, 2),
             });
@@ -96,11 +96,10 @@ public sealed class CertTrustDialog : Window
                 Text = value,
                 IsReadOnly = true,
                 TextWrapping = TextWrapping.Wrap,
-                FontFamily = mono ? new FontFamily("Consolas, Courier New") : FontFamily,
-                FontSize = mono ? 11.5 : 12,
-                Padding = new Thickness(6, 4, 6, 4),
+                FontSize = 12,
                 Margin = new Thickness(0, 0, 0, 6),
             };
+            if (mono) tb.FontFamily = new FontFamily("Consolas, Courier New");
             AutomationProperties.SetName(tb, label);
             root.Children.Add(tb);
         }
@@ -127,10 +126,9 @@ public sealed class CertTrustDialog : Window
             IsDefault = !changed,
             MinWidth = 130,
             Margin = new Thickness(0, 0, 8, 0),
-            Padding = new Thickness(12, 5, 12, 5),
         };
         if (changed)
-            trustBtn.Foreground = new SolidColorBrush(Color.FromRgb(166, 40, 40));
+            trustBtn.SetResourceReference(ForegroundProperty, "QuadrumDangerText");
         AutomationProperties.SetName(trustBtn, (string)trustBtn.Content);
         trustBtn.Click += (_, _) =>
         {
@@ -144,7 +142,6 @@ public sealed class CertTrustDialog : Window
             IsCancel = true,
             IsDefault = changed,
             MinWidth = 86,
-            Padding = new Thickness(12, 5, 12, 5),
         };
         AutomationProperties.SetName(cancelBtn, "Cancel");
 
