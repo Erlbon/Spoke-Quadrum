@@ -11,6 +11,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <StartupObject>Quadrum.Program</StartupObject>
     <ApplicationIcon>Quadrum.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
   </PropertyGroup>
 
@@ -44,6 +45,10 @@
     <Content Include="..\..\native\out\quadrum_media.dll"
              Condition="Exists('..\..\native\out\quadrum_media.dll')"
              Link="quadrum_media.dll"
+             CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\native\out\ironrdpax.dll;..\..\native\out\IRONRDP-THIRD-PARTY-NOTICES.txt"
+             Condition="Exists('..\..\native\out\ironrdpax.dll')"
+             Link="%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

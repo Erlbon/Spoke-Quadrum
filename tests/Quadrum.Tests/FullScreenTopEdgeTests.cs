@@ -67,7 +67,7 @@ public class FullScreenTopEdgeTests
         var host = new RdpSessionHost(new SessionLaunchOptions { Protocol = "rdp", Host = "10.255.255.1", Username = "nobody" });
         var window = new Window { Content = host.Element, Width = 640, Height = 480, ShowInTaskbar = false, Left = -20000 };
         window.Show();
-        host.Connect(640, 480);
+        host.Prepare(640, 480);
         var asked = new List<bool>();
         host.FullScreenRequested += asked.Add;
 

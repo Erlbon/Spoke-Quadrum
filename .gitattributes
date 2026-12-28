@@ -1,0 +1,2 @@
+# git apply needs its line ends as they are
+native/*.patch -text

@@ -28,7 +28,7 @@ public sealed class DeviceRedirectionOptions
         if (string.IsNullOrWhiteSpace(raw))
             return null;
 
-        string trimmed = raw.Trim();
+        string trimmed = raw.TrimEnd('\0').Trim(); // the RDP control ends its drive names with a NUL
         if (trimmed.Length == 1 && char.IsAsciiLetter(trimmed[0]))
             return char.ToUpperInvariant(trimmed[0]);
 
