@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
@@ -35,6 +36,11 @@ internal static class WindowIcon
         // Window.Icon sets both; the large one, which the taskbar uses, goes by Windows' other setting.
         SendMessage(new WindowInteropHelper(window).Handle, WmSetIcon, IconBig, IsLight("SystemUsesLightTheme", false) ? LightBig.Value : DarkBig.Value);
     }
+
+    /// <summary>One picture of the icon, for a window that follows Quadrum's own theme.</summary>
+    public static ImageSource Picture(bool onLight, int size) =>
+        new IconBitmapDecoder(new MemoryStream(onLight ? Light : Dark), BitmapCreateOptions.None, BitmapCacheOption.OnLoad)
+            .Frames.OrderBy(f => f.PixelWidth).First(f => f.PixelWidth >= size);
 
     private static byte[] Read(string name)
     {

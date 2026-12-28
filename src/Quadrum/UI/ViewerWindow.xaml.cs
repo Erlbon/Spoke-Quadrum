@@ -800,7 +800,7 @@ public partial class ViewerWindow : Window
 
     private Button[] BarButtons =>
     [
-        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, FullScreenButton, DisconnectButton,
+        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, FullScreenButton, AboutButton, DisconnectButton,
         ReconnectNowButton, StopReconnectButton,
     ];
 
@@ -1153,6 +1153,14 @@ public partial class ViewerWindow : Window
     }
 
     private void FullScreenButton_Click(object sender, RoutedEventArgs e) => SetFullScreen(!_isFullScreen);
+
+    private void AboutButton_Click(object sender, RoutedEventArgs e)
+    {
+        bool barHasKeyboard = ChromeHost.IsKeyboardFocusWithin;
+        new AboutWindow(this).ShowDialog();
+        // in full screen WPF gives the keyboard to this window itself, and the bar may be hidden by now
+        if (barHasKeyboard && !AboutButton.Focus()) GiveKeyboardToSession();
+    }
 
     private void DisconnectButton_Click(object sender, RoutedEventArgs e)
     {

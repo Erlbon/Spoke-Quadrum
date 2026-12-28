@@ -38,6 +38,7 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 | **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del. For `quadrum`, Ctrl + Alt + Del works only when the other computer shares with the [service](SHARE-THIS-PC.md#share-all-the-time-with-a-windows-service) |
 | **Scale** | Fits the picture to the window, or shows it in its actual size |
 | **Full screen** | Fills the screen. The Windows keys then go to the other computer |
+| **About Quadrum** | Shows what Quadrum is, its version, and a button to send feedback |
 | **Disconnect** | Closes the session |
 
 Move the mouse to the top edge, or press **Ctrl+Alt+Home**, to see the strip in full screen.

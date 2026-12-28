@@ -147,6 +147,8 @@ public sealed class CoreLogicTests
     [Fact]
     public void SessionLaunchParser_ParsesRdpAndQuadrumDefaultsAndRunModes()
     {
+        Assert.Equal(QuadrumRunMode.About, SessionLaunchParser.Parse([]).Options?.RunMode); // a double click on Quadrum.exe
+
         var (rdp, rdpErr) = SessionLaunchParser.Parse(["--protocol", "rdp", "--host", "192.168.1.40", "--user", "alex"]);
         Assert.Null(rdpErr);
         Assert.NotNull(rdp);

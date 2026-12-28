@@ -51,6 +51,8 @@ Without Roda, open a terminal in the folder of `Quadrum.exe` and type a command:
 2. Sign in when Windows asks you.
 3. To close the session, press **Disconnect** in the strip at the top.
 
+If you start `Quadrum.exe` without a command, it shows what Quadrum is and which version you have.
+
 In full screen, the strip goes away. To see it, move the mouse to the top edge or press **Ctrl+Alt+Home**.
 
 ## Learn more
