@@ -49,4 +49,7 @@ public partial class App : Application
         };
         win.Show();
     }
+
+    // Windows shuts down or signs out. Closing the window here would wait for the Remote Desktop control's sign-in dialog, which nobody answers.
+    protected override void OnSessionEnding(SessionEndingCancelEventArgs e) => Environment.Exit(QuadrumExitCodes.NormalClose);
 }
