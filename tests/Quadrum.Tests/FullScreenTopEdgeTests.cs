@@ -79,7 +79,7 @@ public class FullScreenTopEdgeTests
         host.Dispose();
     });
 
-    private static void OnWindowThread(Action check)
+    internal static void OnWindowThread(Action check)
     {
         Exception? failure = null;
         var thread = new Thread(() =>

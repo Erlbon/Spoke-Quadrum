@@ -13,6 +13,11 @@ namespace Quadrum.Host;
 /// </summary>
 public sealed class HostInputInjector : IDisposable
 {
+    internal static readonly IntPtr RemoteInputMark = 0x51756164; // on every click and key sent here; also seen by another Quadrum on this PC
+
+    /// <summary>The click or key that this window handles now came from the person who controls the PC.</summary>
+    internal static bool CurrentInputIsRemote => GetMessageExtraInfo() == RemoteInputMark;
+
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
     private const uint MOUSEEVENTF_MOVE = 0x0001;
@@ -66,6 +71,7 @@ public sealed class HostInputInjector : IDisposable
     }
 
     [DllImport("user32.dll")] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll")] private static extern IntPtr GetMessageExtraInfo();
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
@@ -147,7 +153,7 @@ public sealed class HostInputInjector : IDisposable
                 SendVk(key, false);
                 continue;
             }
-            var inp = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { mouseData = data, dwFlags = buttonUp } } };
+            var inp = new INPUT { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { mouseData = data, dwFlags = buttonUp, dwExtraInfo = RemoteInputMark } } };
             SendInput(1, [inp], Marshal.SizeOf<INPUT>());
         }
     }
@@ -247,7 +253,7 @@ public sealed class HostInputInjector : IDisposable
         var inp = new INPUT
         {
             type = INPUT_MOUSE,
-            u = new InputUnion { mi = new MOUSEINPUT { dx = absX, dy = absY, mouseData = data, dwFlags = flags } },
+            u = new InputUnion { mi = new MOUSEINPUT { dx = absX, dy = absY, mouseData = data, dwFlags = flags, dwExtraInfo = RemoteInputMark } },
         };
         SendInput(1, [inp], Marshal.SizeOf<INPUT>());
     }
@@ -287,7 +293,7 @@ public sealed class HostInputInjector : IDisposable
         var inp = new INPUT
         {
             type = INPUT_KEYBOARD,
-            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : KEYEVENTF_KEYUP } },
+            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = down ? 0 : KEYEVENTF_KEYUP, dwExtraInfo = RemoteInputMark } },
         };
         SendInput(1, [inp], Marshal.SizeOf<INPUT>());
     }
@@ -298,8 +304,8 @@ public sealed class HostInputInjector : IDisposable
         int n = 0;
         foreach (char ch in text)
         {
-            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE } } };
-            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } } };
+            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE, dwExtraInfo = RemoteInputMark } } };
+            inputs[n++] = new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, dwExtraInfo = RemoteInputMark } } };
         }
         if (n > 0) SendInput((uint)n, inputs, Marshal.SizeOf<INPUT>());
     }

@@ -32,6 +32,7 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 | Button | What it does |
 |---|---|
 | **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. Only for `quadrum` |
+| **Microphone** | Talk with the person at the other computer. Only for `quadrum`, see [Talk while you help](#talk-while-you-help) |
 | **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
 | **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |
 | **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del. For `quadrum`, Ctrl + Alt + Del works only when the other computer shares with the [service](SHARE-THIS-PC.md#share-all-the-time-with-a-windows-service) |
@@ -43,6 +44,21 @@ Move the mouse to the top edge, or press **Ctrl+Alt+Home**, to see the strip in 
 
 If the connection stops, the last picture stays and goes dark. Quadrum tries again for 2 minutes. Press
 **Reconnect now** to try at once, or **Stop** to give up.
+
+### Talk while you help
+
+In a `quadrum` session you can talk with the person at the other computer. The microphone button shows when that computer
+is shared [from a window](SHARE-THIS-PC.md#share-while-a-window-is-open) and both computers have a Quadrum with voice.
+
+- Hold the button, or hold the right Ctrl key, to talk. Let go to stop.
+- Click the button briefly to leave the microphone on. Click again to turn it off.
+
+The button is green while your microphone is on. In full screen, a sign at the top shows who is talking. The other person
+turns on their own microphone. You cannot do it for them.
+
+The right Ctrl key does not go to the other computer in these sessions. Use the left one there.
+
+If the other computer runs Windows 10, you may not hear its sound while you talk. Use headphones if you hear an echo.
 
 ## Make sure that it is the right computer
 
@@ -114,7 +130,8 @@ This is for RDP sessions. These are the settings if you change nothing:
 You change these settings in Roda, for each computer. The command line has no options for them. They come from the session
 file that Roda writes.
 
-VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session does not share the clipboard.
+VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session sends your microphone only
+while you [talk](#talk-while-you-help). A Quadrum session does not share the clipboard.
 
 ## All the options
 

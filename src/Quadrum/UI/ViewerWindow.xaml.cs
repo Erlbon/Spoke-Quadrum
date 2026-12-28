@@ -29,6 +29,7 @@ public partial class ViewerWindow : Window
     private readonly SessionLaunchOptions _options;
     private readonly DispatcherTimer _resizeDebounce;
     private readonly DispatcherTimer _chromeAutoHideTimer;
+    private readonly DispatcherTimer _talkHintTimer;
     private readonly FullscreenKeyboardHook _keyboardHook = new();
     private ViewerScaleMode _scaleMode;
     private bool _isFullScreen;
@@ -70,6 +71,13 @@ public partial class ViewerWindow : Window
 
         _chromeAutoHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _chromeAutoHideTimer.Tick += OnChromeAutoHideTick;
+
+        _talkHintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _talkHintTimer.Tick += (_, _) =>
+        {
+            _talkHintTimer.Stop();
+            UpdateTalkSign();
+        };
 
         _rdpRetryTimer = new DispatcherTimer();
         _rdpRetryTimer.Tick += (_, _) =>
@@ -128,6 +136,7 @@ public partial class ViewerWindow : Window
         {
             _vncKeyboard?.ReleaseAll();
             _quadrumClient?.ReleaseKeys();
+            MicrophoneButton.HoldKey(false);
         };
 
         SourceInitialized += OnSourceInitialized;
@@ -386,6 +395,12 @@ public partial class ViewerWindow : Window
         _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
             MessageBox.Show(this, reason, "Spoke-Quadrum", MessageBoxButton.OK, MessageBoxImage.Information));
+        _quadrumClient.VoiceChanged += () => Dispatcher.BeginInvoke(OnVoiceChanged);
+        _quadrumClient.MicrophoneFailed += () => Dispatcher.BeginInvoke(() =>
+        {
+            MicrophoneButton.TurnOff();
+            TalkButton.ShowMicrophoneFailed(this);
+        });
         _quadrumClient.Disconnected += reason => Dispatcher.BeginInvoke(() =>
         {
             if (!_quadrumUserDisconnected)
@@ -394,6 +409,46 @@ public partial class ViewerWindow : Window
 
         _quadrumCts = new CancellationTokenSource();
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+    }
+
+    private void OnVoiceChanged()
+    {
+        bool canTalk = _quadrumClient!.CanTalk;
+        bool isNew = canTalk && MicrophoneButton.Visibility != Visibility.Visible;
+        MicrophoneButton.Visibility = canTalk ? Visibility.Visible : Visibility.Collapsed;
+        if (!canTalk) MicrophoneButton.TurnOff();
+        if (isNew) ShowTalkHint();
+        UpdateTalkSign();
+    }
+
+    private void MicrophoneButton_TalkingChanged(bool talking)
+    {
+        _quadrumClient?.SetTalking(talking);
+        UpdateTalkSign();
+    }
+
+    private void ShowTalkHint()
+    {
+        _talkHintTimer.Stop();
+        _talkHintTimer.Start();
+        UpdateTalkSign();
+    }
+
+    // The hint goes away by itself: the sign lies over the top of the other screen
+    private void UpdateTalkSign()
+    {
+        var (text, colour) = (MicrophoneButton.IsTalking, _quadrumClient?.OtherTalks == true) switch
+        {
+            (true, true) => ($"You and {_options.DisplayTitle} are talking", "QuadrumOkDot"),
+            (true, false) => ("You are talking", "QuadrumOkDot"),
+            (false, true) => ($"{_options.DisplayTitle} is talking", "QuadrumAccent"),
+            _ => (_talkHintTimer.IsEnabled ? "Hold right Ctrl to talk" : "", "QuadrumSubtext"),
+        };
+        TalkSignText.Text = text;
+        TalkSignText.SetResourceReference(TextBlock.ForegroundProperty, colour);
+        TalkSign.Visibility = _isFullScreen && _quadrumClient?.CanTalk == true && text.Length > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private enum ReconnectResult { Connected, Retry, GiveUp }
@@ -662,6 +717,7 @@ public partial class ViewerWindow : Window
             TopBorderlineTrigger.Visibility = Visibility.Visible;
             TuckFullScreenChrome();
             SetBarIcon(FullScreenButton, "IconWindowed", "Windowed");
+            ShowTalkHint();
         }
         else
         {
@@ -681,6 +737,7 @@ public partial class ViewerWindow : Window
             ChromeHost.Visibility = Visibility.Visible;
             TopBorderlineTrigger.Visibility = Visibility.Collapsed;
             SetBarIcon(FullScreenButton, "IconFullScreen", "Full screen");
+            UpdateTalkSign();
             UpdateFullScreenKeyCapture();
         }
     }
@@ -739,7 +796,7 @@ public partial class ViewerWindow : Window
     private void TuckFullScreenChrome()
     {
         _chromeAutoHideTimer.Stop();
-        if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0)
+        if (!_isFullScreen || ReconnectStrip.Visibility == Visibility.Visible || _openMenuCount > 0 || MicrophoneButton.IsMouseCaptured)
         {
             SyncChromePopup();
             UpdateFullScreenKeyCapture();
@@ -816,6 +873,11 @@ public partial class ViewerWindow : Window
         }
         else if (_quadrumClient != null && vkCode is > 0 and <= 0xFF)
         {
+            if (vkCode == FullscreenKeyInterceptLogic.VkRControl && _quadrumClient.CanTalk)
+            {
+                MicrophoneButton.HoldKey(!isUp);
+                return;
+            }
             _quadrumClient.SendKey((ushort)vkCode, !isUp);
         }
     }
@@ -1232,6 +1294,13 @@ public partial class ViewerWindow : Window
             return;
         }
 
+        if (key == Key.RightCtrl && _quadrumClient?.CanTalk == true)
+        {
+            MicrophoneButton.HoldKey(true);
+            e.Handled = true;
+            return;
+        }
+
         // 2564A: Windows keys go to the remote computer only while full screen
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
@@ -1254,6 +1323,13 @@ public partial class ViewerWindow : Window
     private void Viewport_PreviewKeyUp(object sender, KeyEventArgs e)
     {
         Key key = ActualKey(e);
+        if (key == Key.RightCtrl && _quadrumClient?.CanTalk == true)
+        {
+            MicrophoneButton.HoldKey(false);
+            e.Handled = true;
+            return;
+        }
+
         if (!_isFullScreen && key is Key.LWin or Key.RWin)
             return;
 
@@ -1299,6 +1375,7 @@ public partial class ViewerWindow : Window
     {
         _resizeDebounce.Stop();
         _chromeAutoHideTimer.Stop();
+        _talkHintTimer.Stop();
         _rdpRetryTimer.Stop();
         _keyboardHook.Dispose();
         _quadrumUserDisconnected = true;

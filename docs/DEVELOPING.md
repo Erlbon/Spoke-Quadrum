@@ -37,6 +37,7 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 | RDP | `Devolutions.MsRdpEx` (MIT) puts Windows' own RDP ActiveX control in the window, without hooking `mstsc.exe` |
 | Quadrum host and viewer | Direct TLS, version 1.3, or 1.2 when either computer runs Windows 10 |
 | Sound | 48 kHz WASAPI loopback, sent as AAC-LC |
+| Voice | The microphone of each side, in the same format, in frames of its own (`0x04`). Older versions ignore them. Windows 11 leaves Quadrum's own sound out of the loopback, so that nobody hears their own voice come back. Where Windows cannot do that, the sound of the PC pauses while the other person talks |
 | Browser viewer | One HTML5 page with WebCodecs H.264 over HTTPS, with no external URLs and no administrator rights |
 | Service | An MIT port of OpenUU's supervisor, which runs as `NT AUTHORITY\SYSTEM` |
 | Terminals | `ssh.exe` and `wsl.exe` in the terminal of `Roda.TerminalCore` |

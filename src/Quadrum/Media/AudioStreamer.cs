@@ -3,13 +3,15 @@ using System.Diagnostics;
 using Quadrum.Core;
 using Quadrum.Core.Protocol;
 
-namespace Quadrum.Host;
+namespace Quadrum.Media;
+
+public enum AudioSource { ComputerSound, Microphone }
 
 /// <summary>
-/// Captures 48 kHz stereo WASAPI loopback audio via <c>quadrum_media.dll</c> with a digital silence gate,
+/// Captures 48 kHz stereo audio, this PC's sound or its microphone, via <c>quadrum_media.dll</c> with a digital silence gate,
 /// encodes to raw AAC-LC access units, and optionally mutes the host's physical speakers while streaming.
 /// </summary>
-public sealed class HostAudioStreamer : IDisposable
+public sealed class AudioStreamer(AudioSource source, Func<bool>? ownVoicePlays = null) : IDisposable
 {
     private const int SampleRate = 48000;
     private const int Channels = 2;
@@ -20,6 +22,7 @@ public sealed class HostAudioStreamer : IDisposable
     private volatile bool _muteHost;
 
     public Action<EncodedAudioPacket>? OnEncodedAudio { get; set; }
+    public Action? OnFailed { get; set; }
 
     public void Start(bool muteHostSpeakers)
     {
@@ -44,15 +47,20 @@ public sealed class HostAudioStreamer : IDisposable
 
     public void Dispose() => Stop();
 
+    private IntPtr OpenCapture() => source == AudioSource.Microphone
+        ? QuadrumMediaNative.openuu_wasapi_microphone_create()
+        : QuadrumMediaNative.openuu_wasapi_loopback_create(_muteHost ? (byte)1 : (byte)0);
+
     private unsafe void RunLoop(CancellationToken ct)
     {
         QuadrumMediaNative.openuu_media_startup();
-        IntPtr loopback = QuadrumMediaNative.openuu_wasapi_loopback_create(_muteHost ? (byte)1 : (byte)0);
+        IntPtr loopback = OpenCapture();
         IntPtr encoder = QuadrumMediaNative.openuu_aac_encoder_create(SampleRate, Channels, 128_000);
         if (loopback == IntPtr.Zero || encoder == IntPtr.Zero)
         {
             if (encoder != IntPtr.Zero) QuadrumMediaNative.openuu_aac_encoder_destroy(encoder);
             if (loopback != IntPtr.Zero) QuadrumMediaNative.openuu_wasapi_loopback_destroy(loopback);
+            OnFailed?.Invoke();
             return;
         }
 
@@ -82,8 +90,12 @@ public sealed class HostAudioStreamer : IDisposable
                     // Endpoint invalidated: recreate loopback cleanly
                     QuadrumMediaNative.openuu_wasapi_loopback_destroy(loopback);
                     if (ct.WaitHandle.WaitOne(250)) break;
-                    loopback = QuadrumMediaNative.openuu_wasapi_loopback_create(_muteHost ? (byte)1 : (byte)0);
-                    if (loopback == IntPtr.Zero) break;
+                    loopback = OpenCapture();
+                    if (loopback == IntPtr.Zero)
+                    {
+                        OnFailed?.Invoke();
+                        break;
+                    }
                     continue;
                 }
 
@@ -92,6 +104,10 @@ public sealed class HostAudioStreamer : IDisposable
                     if (ct.WaitHandle.WaitOne(10)) break;
                     continue;
                 }
+
+                // Windows 10 cannot leave Quadrum's own sound out, and the person who talks must not hear it come back
+                if (ownVoicePlays?.Invoke() == true && QuadrumMediaNative.openuu_wasapi_loopback_excludes_own_process(loopback) == 0)
+                    continue;
 
                 // Digital silence gate so idle hosts send zero audio traffic
                 int totalSamples = readFrames * Channels;

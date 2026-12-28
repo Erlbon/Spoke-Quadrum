@@ -21,6 +21,8 @@ public sealed class QuadrumPeerClient : IDisposable
     private readonly TrustedHostStore _trustStore;
     private readonly VideoDisplayRenderer _renderer;
     private readonly AudioStreamPlayer _audio = new();
+    private readonly AudioStreamPlayer _voicePlayer = new();
+    private readonly Microphone _microphone = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly HashSet<ushort> _heldKeys = [];
 
@@ -36,6 +38,12 @@ public sealed class QuadrumPeerClient : IDisposable
     public uint ActiveWindowId { get; private set; }
     public bool IsAudioMuted => _audio.IsMuted;
 
+    /// <summary>The other PC is shared from a window, by a Quadrum that knows voice.</summary>
+    public bool CanTalk { get; private set; }
+    public bool OtherTalks { get; private set; }
+    public event Action? VoiceChanged;
+    public event Action? MicrophoneFailed;
+
     public event Action<string>? Disconnected;
 
     /// <summary>The host did not pass on a shortcut. The text says why.</summary>
@@ -45,6 +53,12 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         _trustStore = trustStore;
         _renderer = renderer;
+        _microphone.OnVoice = SendVoice;
+        _microphone.OnFailed = () =>
+        {
+            TellTalking(false);
+            MicrophoneFailed?.Invoke();
+        };
     }
 
     /// <summary>
@@ -142,6 +156,7 @@ public sealed class QuadrumPeerClient : IDisposable
             {
                 Type = "auth",
                 PinProof = proof,
+                Voice = true,
             }, step).ConfigureAwait(false);
 
             var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false);
@@ -158,6 +173,7 @@ public sealed class QuadrumPeerClient : IDisposable
             }
 
             RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
+            SetVoiceState(canTalk: ack.Voice, otherTalks: false);
             _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
             return (true, null, true);
         }
@@ -200,6 +216,32 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         _audio.SetMuted(muted);
         SendControlFireAndForget(new ControlMessage { Type = "audio_control", AudioEnabled = !muted, MuteHost = false });
+    }
+
+    /// <summary>Turns this PC's microphone on or off for the other person.</summary>
+    public void SetTalking(bool talking)
+    {
+        _microphone.Set(talking);
+        TellTalking(talking);
+    }
+
+    internal void TellTalking(bool talking) =>
+        SendControlFireAndForget(new ControlMessage { Type = "talk", Talking = talking });
+
+    internal void SendVoice(EncodedAudioPacket packet)
+    {
+        var ssl = _ssl;
+        var cts = _cts;
+        if (ssl == null || cts == null || cts.IsCancellationRequested) return;
+        _ = QuadrumFraming.WriteAudioAsync(ssl, _writeLock, packet, cts.Token, QuadrumFrameKind.Voice).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    private void SetVoiceState(bool canTalk, bool otherTalks)
+    {
+        if (CanTalk == canTalk && OtherTalks == otherTalks) return;
+        CanTalk = canTalk;
+        OtherTalks = otherTalks;
+        VoiceChanged?.Invoke();
     }
 
     /// <summary>Sends a mouse event at a pixel of the received picture, which can be smaller than the host's screen.</summary>
@@ -275,10 +317,15 @@ public sealed class QuadrumPeerClient : IDisposable
                     case QuadrumFrameKind.Audio:
                         _audio.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
                         break;
+                    case QuadrumFrameKind.Voice when OtherTalks:
+                        _voicePlayer.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
+                        break;
                     case QuadrumFrameKind.Control:
                         var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
                         if (msg?.Type == "window_list")
                             _pendingWindowList?.TrySetResult(msg.Windows ?? []);
+                        else if (msg?.Type == "talk" && CanTalk)
+                            SetVoiceState(canTalk: true, msg.Talking);
                         else if (msg?.Type == "shortcut_refused" && _awaitsCtrlAltDel && !string.IsNullOrWhiteSpace(msg.Reason))
                         {
                             _awaitsCtrlAltDel = false;
@@ -293,16 +340,26 @@ public sealed class QuadrumPeerClient : IDisposable
         }
         catch (Exception ex)
         {
+            if (ReferenceEquals(_ssl, ssl)) EndVoice();
             Disconnected?.Invoke(ex.Message);
             return;
         }
+
+        if (ReferenceEquals(_ssl, ssl)) EndVoice();
 
         if (!ct.IsCancellationRequested)
             Disconnected?.Invoke("Connection closed by host.");
     }
 
+    private void EndVoice()
+    {
+        _microphone.Set(false);
+        SetVoiceState(canTalk: false, otherTalks: false);
+    }
+
     private void CloseConnection()
     {
+        EndVoice();
         try { _cts?.Cancel(); } catch { }
         try { _ssl?.Dispose(); } catch { }
         try { _tcp?.Dispose(); } catch { }
@@ -316,6 +373,8 @@ public sealed class QuadrumPeerClient : IDisposable
         _disposed = true;
         CloseConnection();
         _audio.Dispose();
+        _voicePlayer.Dispose();
+        _microphone.Dispose();
         _writeLock.Dispose();
         _cts?.Dispose();
     }

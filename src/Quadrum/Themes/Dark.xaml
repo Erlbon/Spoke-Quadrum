@@ -27,6 +27,9 @@
   <SolidColorBrush x:Key="QuadrumBadgeBg" Color="#28E8A33D" />
   <SolidColorBrush x:Key="QuadrumDoubleLine" Color="#313B4F" />
   <SolidColorBrush x:Key="QuadrumOkDot" Color="#4EBA7D" />
+  <SolidColorBrush x:Key="QuadrumTalkBg" Color="#2D7A4F" />
+  <SolidColorBrush x:Key="QuadrumTalkEdge" Color="#1F5A39" />
+  <SolidColorBrush x:Key="QuadrumTalkText" Color="#FFFFFF" />
   <SolidColorBrush x:Key="QuadrumWarnDot" Color="#E8A33D" />
   <SolidColorBrush x:Key="QuadrumDangerText" Color="#E06C6C" />
   <SolidColorBrush x:Key="QuadrumCanvasBg" Color="#0E121A" />
