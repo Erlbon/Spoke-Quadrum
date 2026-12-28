@@ -22,7 +22,7 @@ namespace Quadrum.UI;
 /// Roda-styled remote session window implementing cards 2913A (thin 28 px top chrome, auto-tucked in full screen),
 /// 2914A (single-app accent double rule + machine badge + AppUserModelID), 2915A / 2565A (dimmed last frame + top
 /// reconnect strip), 2564A (Ctrl+Alt+Home or top borderline reveals chrome in full screen), and 2566A (cert trust).
-/// Supports VNC, native RDP (MsRdpEx ActiveX), Quadrum LAN/Tailscale H.264/HEVC+AAC, and Media Foundation loopback.
+/// Supports VNC, RDP (IronRDP), Quadrum LAN/Tailscale H.264/HEVC+AAC, and Media Foundation loopback.
 /// </summary>
 public partial class ViewerWindow : Window
 {
@@ -138,10 +138,15 @@ public partial class ViewerWindow : Window
         {
             SyncChromePopup();
             UpdateFullScreenKeyCapture();
+            Dispatcher.BeginInvoke(() => // after WPF has put its own focus back
+            {
+                if (!ChromeHost.IsKeyboardFocusWithin) _rdpHost?.TakeKeyboard();
+            }, DispatcherPriority.Input);
         };
         Deactivated += (_, _) =>
         {
             ChromePopup.IsOpen = false;   // a popup lies above other programs too
+            if (_rdpHost != null && (Keyboard.Modifiers & ModifierKeys.Alt) != 0) _rdpHost.MaskHeldAlt();
             DisengageFullScreenKeyCapture();
         };
         Closing += OnClosing;
@@ -184,7 +189,8 @@ public partial class ViewerWindow : Window
                 StartLoopbackSession();
                 break;
             case SessionProtocol.Rdp:
-                StartRdpSession();
+                // Asks for a desktop as large as the window, which gets its final size only after this event
+                Dispatcher.BeginInvoke(StartRdpSession, DispatcherPriority.ContextIdle);
                 break;
             case SessionProtocol.Quadrum:
                 StartQuadrumSession();
@@ -257,6 +263,7 @@ public partial class ViewerWindow : Window
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
             PlaceholderText.Visibility = Visibility.Collapsed;
             ReconnectStrip.Visibility = Visibility.Collapsed;
+            if (IsActive) host.TakeKeyboard();
             // The window may have changed size while the session was signing in
             _resizeDebounce.Stop();
             _resizeDebounce.Start();
@@ -328,6 +335,7 @@ public partial class ViewerWindow : Window
 
         try
         {
+            UpdateLayout(); // puts the control into this window, so the password box belongs to it
             var (wPx, hPx, dpiPct) = GetViewportPixels();
             host.Connect(wPx, hPx, dpiPct);
             UpdateFullScreenKeyCapture();
@@ -346,6 +354,9 @@ public partial class ViewerWindow : Window
         if (_rdpHost == null) return;
         _rdpRetryTimer.Stop();
         var (wPx, hPx, _) = GetViewportPixels();
+        // The line about reconnecting goes away once connected, and the picture gets its height back
+        if (!_isFullScreen && ReconnectStrip.IsVisible)
+            hPx += (int)Math.Round(ReconnectStrip.ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY);
         try
         {
             _rdpHost.Reconnect(wPx, hPx);
@@ -805,12 +816,20 @@ public partial class ViewerWindow : Window
             TuckFullScreenChrome();
             return;
         }
-        if (_isFullScreen) RevealFullScreenChrome();
+        if (_isFullScreen)
+        {
+            RevealFullScreenChrome();
+            ViewportGrid.Focus(); // a popup gets its keys through this window, and the Remote Desktop control has them
+        }
         foreach (var button in BarButtons) button.Focusable = true;
         BarButtons.First(b => b.IsVisible).Focus();
     }
 
-    private void GiveKeyboardToSession() => (_terminalControl ?? _rdpHost?.Element ?? ViewportGrid).Focus();
+    private void GiveKeyboardToSession()
+    {
+        (_terminalControl ?? _rdpHost?.Element ?? ViewportGrid).Focus();
+        _rdpHost?.TakeKeyboard();
+    }
 
     private void Viewport_IsKeyboardFocusWithinChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -875,18 +894,11 @@ public partial class ViewerWindow : Window
             && IsActive
             && ChromeHost.Visibility != Visibility.Visible;
 
-        if (_rdpHost != null)
-        {
-            _rdpHost.SetFullScreenKeyboardCapture(captureActive);
-            // For RDP, native mstscax captures Windows keys under KeyboardHookMode=2 + FullScreen=true;
-            // the hook only watches Ctrl+Alt+Home, also in a window: the control's child HWND keeps all keys from WPF.
-            FlushReleasedHookKeys(_keyboardHook.SetEngaged(IsActive, captureSystemKeys: false));
-        }
-        else
-        {
-            bool captureSystemKeys = captureActive && (_vncDriver != null || _quadrumClient != null);
-            FlushReleasedHookKeys(_keyboardHook.SetEngaged(captureActive, captureSystemKeys));
-        }
+        _rdpHost?.SetFullScreenKeyboardCapture(captureActive);
+        // The Remote Desktop control keeps all keys from WPF: in a window the hook watches Ctrl+Alt+Home for it
+        bool watchKeys = captureActive || (_rdpHost != null && IsActive);
+        bool captureSystemKeys = captureActive && (_rdpHost != null || _vncDriver != null || _quadrumClient != null);
+        FlushReleasedHookKeys(_keyboardHook.SetEngaged(watchKeys, captureSystemKeys));
     }
 
     private void DisengageFullScreenKeyCapture()
@@ -897,6 +909,7 @@ public partial class ViewerWindow : Window
 
     private void ForwardHookKey(uint vkCode, bool isUp)
     {
+        _rdpHost?.SendKey(vkCode, isUp);
         if (_vncDriver != null)
         {
             var key = KeyInterop.KeyFromVirtualKey((int)vkCode);

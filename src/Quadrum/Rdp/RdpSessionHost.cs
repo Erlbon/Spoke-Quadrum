@@ -7,21 +7,26 @@ using Quadrum.Core;
 namespace Quadrum.Rdp;
 
 /// <summary>
-/// Hosts Windows' native RDP ActiveX control via Devolutions' MIT <c>Devolutions.MsRdpEx</c> interop package
-/// (control only, never hooking mstsc.exe, card 2561A).
+/// Hosts IronRDP's Remote Desktop control (4251A), which answers to the calls of the one in Windows; their
+/// definitions come from Devolutions' MIT <c>Devolutions.MsRdpEx</c> package.
 /// Offers NLA (2566A), applies per-computer device redirection (2562A), dynamically resizes the remote desktop
-/// on window/DPI changes (2563A), and forwards Windows keys only while full screen (2564A).
+/// on window/DPI changes (2563A), and takes keys from Quadrum's own hook while full screen (2564A).
 /// </summary>
 public sealed class RdpSessionHost : IDisposable
 {
     private readonly SessionLaunchOptions _options;
     private readonly WindowsFormsHost _host;
-    private readonly AxMsRdpClient9NotSafeForScripting _rdp;
+    private readonly IronRdpControl _rdp = new();
     // Roda in the session opens this channel to ask for the window (its RemoteSessionButtons); at most 7 characters
     private const string RemoteWindowChannel = "RODAWIN";
 
+    private string SignInTarget => $"Spoke-Quadrum:{_options.Username?.Trim()}@{_options.Host}:{_rdp.AdvancedSettings9.RDPPort}";
+    private RdpSignIn? _signIn;
+
     private bool _connectStarted;
+    private readonly System.Windows.Threading.DispatcherTimer _lineCheck = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool _connected;
+    private bool _signedIn;
     private bool _userClosed;
     private bool _disposed;
     private bool _switchingKeyCapture;
@@ -38,7 +43,6 @@ public sealed class RdpSessionHost : IDisposable
     public RdpSessionHost(SessionLaunchOptions options)
     {
         _options = options;
-        _rdp = new AxMsRdpClient9NotSafeForScripting();
         _host = new WindowsFormsHost
         {
             Child = _rdp,
@@ -48,6 +52,13 @@ public sealed class RdpSessionHost : IDisposable
     }
 
     public void Connect(int initialWidthPx, int initialHeightPx, uint dpiScalePercent = 100)
+    {
+        Prepare(initialWidthPx, initialHeightPx, dpiScalePercent);
+        SignInAndConnect(refused: false);
+    }
+
+    /// <summary>All of <see cref="Connect"/> before the password box and the network.</summary>
+    internal void Prepare(int initialWidthPx, int initialHeightPx, uint dpiScalePercent = 100)
     {
         if (_disposed)
             throw new ObjectDisposedException(nameof(RdpSessionHost));
@@ -96,13 +107,11 @@ public sealed class RdpSessionHost : IDisposable
         adv.RedirectDrives = false;
         adv.RedirectDevices = dev.Usb;
 
-        // 2564A: Container-handled fullscreen (keeps ActiveX inside ViewerWindow without Microsoft's bar)
-        // + KeyboardHookMode = 2 ("Apply Windows key combinations only in full screen"), set pre-connect.
-        // Runtime toggling is driven by _rdp.FullScreen in SetFullScreenKeyboardCapture().
+        // 2564A: the window goes full screen, not the control in it, and Quadrum's own hook passes the Windows keys on
         adv.ContainerHandledFullScreen = 1;
         adv.DisplayConnectionBar = false;
         adv.EnableWindowsKey = 1;
-        _rdp.SecuredSettings3.KeyboardHookMode = 2;
+        _rdp.SecuredSettings3.KeyboardHookMode = 0;
         _rdp.FullScreen = _options.FullScreen;
 
         // 2567A: RD Gateway configuration when assigned to this computer
@@ -149,10 +158,14 @@ public sealed class RdpSessionHost : IDisposable
             }
         }
 
+        object hostReports = true; // the window says it itself; IronRDP's own message would stay on top after a drop
+        ((IMsRdpExtendedSettings)_rdp.GetOcx()!).set_Property("IronRdpHostReportsFailures", ref hostReports);
+
         _rdp.CreateVirtualChannels(RemoteWindowChannel);
         _rdp.OnChannelReceivedData += (_, e) =>
         {
-            if (e.chanName == RemoteWindowChannel && e.data == "window")
+            // Roda sends UTF-16, and the control hands the bytes over one by one
+            if (e.chanName == RemoteWindowChannel && e.data.Replace("\0", "") == "window")
                 WindowToggleRequested?.Invoke();
         };
 
@@ -179,14 +192,22 @@ public sealed class RdpSessionHost : IDisposable
             cameras.Rescan();
         }
 
+        // A line that died while nothing was sent looks alive: an empty message on our own channel finds out.
+        // IronRDP's own keep-alive moves the mouse over there, and that PC would never lock.
+        _lineCheck.Tick += (_, _) =>
+        {
+            try { _rdp.SendOnVirtualChannel(RemoteWindowChannel, " "); } catch { }
+        };
+
         _rdp.OnConnected += (_, _) =>
         {
             _connected = true;
+            _lineCheck.Start();
             Connected?.Invoke();
         };
 
         // The display cannot be resized before sign-in is done, so say "connected" again then
-        _rdp.OnLoginComplete += (_, _) => Connected?.Invoke();
+        _rdp.OnLoginComplete += (_, _) => { _signedIn = true; KeepSignIn(); Connected?.Invoke(); };
 
         _rdp.OnAutoReconnected += (_, _) => Connected?.Invoke();
 
@@ -201,7 +222,19 @@ public sealed class RdpSessionHost : IDisposable
         _rdp.OnDisconnected += (_, e) =>
         {
             bool wasConnected = _connected;
-            _connected = false;
+            _connected = _signedIn = false;
+            _lineCheck.Stop();
+            string why = _rdp.GetErrorDescription((uint)e.discReason, (uint)_rdp.ExtendedDisconnectReason);
+            if (!_userClosed && RdpDisconnect.IsRefusedSignIn(why))
+            {
+                RdpSignIn.Forget(SignInTarget);
+                _host.Dispatcher.BeginInvoke(() =>
+                {
+                    try { SignInAndConnect(refused: true); }
+                    catch (Exception ex) { Disconnected?.Invoke($"Could not start Remote Desktop: {ex.Message}", QuadrumExitCodes.ConnectFailed, 0); }
+                });
+                return;
+            }
             if (RdpDisconnect.IsSignOut((int)_rdp.ExtendedDisconnectReason))
             {
                 SignedOut?.Invoke();
@@ -217,8 +250,32 @@ public sealed class RdpSessionHost : IDisposable
                 : $"Remote Desktop disconnected (code {e.discReason}).";
             Disconnected?.Invoke(msg, exitCode, e.discReason);
         };
+    }
 
+    /// <summary>The control has no box that remembers a password, so Quadrum asks and hands it over.</summary>
+    private void SignInAndConnect(bool refused)
+    {
+        if (_disposed) return;
+        string? user = refused ? _signIn?.User : _options.Username?.Trim();
+        if (refused) _signIn = null;
+        _signIn ??= refused ? null : RdpSignIn.Saved(SignInTarget);
+        _signIn ??= RdpSignIn.Ask(new System.Windows.Interop.WindowInteropHelper(Window.GetWindow(_host)!).Handle, _options.Host, user, refused);
+        if (_disposed) return;   // closed while the box was open
+        if (_signIn == null)
+        {
+            Disconnected?.Invoke($"Not signed in to {_options.DisplayTitle}.", QuadrumExitCodes.ConnectFailed, 0);
+            return;
+        }
+        _rdp.UserName = _signIn.User;
+        ((IMsRdpClientNonScriptable5)_rdp.GetOcx()!).ClearTextPassword = _signIn.Password;
         _rdp.Connect();
+    }
+
+    private void KeepSignIn()
+    {
+        if (_signIn is not { Remember: true }) return;
+        _signIn.Save(SignInTarget);
+        _signIn = _signIn with { Remember = false };
     }
 
     /// <summary>Connects the same control again after a drop (2565A).</summary>
@@ -228,7 +285,7 @@ public sealed class RdpSessionHost : IDisposable
         _userClosed = false;
         _rdp.DesktopWidth = Math.Max(640, widthPx) & ~1;
         _rdp.DesktopHeight = Math.Max(480, heightPx);
-        _rdp.Connect();
+        SignInAndConnect(refused: false);
     }
 
     private static void ApplySelectedDrives(IMsRdpClientNonScriptable3 nonScriptable, IReadOnlyCollection<string>? selectedDrives)
@@ -263,8 +320,7 @@ public sealed class RdpSessionHost : IDisposable
     }
 
     /// <summary>
-    /// Updates the embedded ActiveX fullscreen flag, which dynamically engages or disengages
-    /// Windows-key capture under pre-connect <c>KeyboardHookMode = 2</c> and <c>ContainerHandledFullScreen = 1</c>.
+    /// Tells the control whether the window is full screen, so that its Ctrl+Alt+Break asks for the other of the two.
     /// </summary>
     public void SetFullScreenKeyboardCapture(bool fullScreen)
     {
@@ -283,7 +339,7 @@ public sealed class RdpSessionHost : IDisposable
 
     public void TryUpdateDisplay(uint widthPx, uint heightPx, uint desktopScalePercent = 100)
     {
-        if (!_connected || _disposed || widthPx < 200 || heightPx < 200) return;
+        if (!_signedIn || _disposed || widthPx < 200 || heightPx < 200) return; // a size sent during sign-in can get lost
         try
         {
             var d = DisplayMath.ComputeRdpDisplaySettings(widthPx, heightPx, desktopScalePercent);
@@ -294,35 +350,47 @@ public sealed class RdpSessionHost : IDisposable
                 d.PhysicalHeightMm,
                 0,
                 d.DesktopScalePercent,
-                d.DeviceScalePercent);
+                100); // the device scale: IronRDP refuses any other
         }
         catch
         {
         }
     }
 
+    /// <summary>Gives the session the keyboard: IronRDP does not take it before a click in the picture.</summary>
+    public void TakeKeyboard()
+    {
+        if (_connected && !_disposed) _rdp.Focus();
+    }
+
     public void SendCtrlAltDel()
     {
-        try
-        {
-            if (_rdp.GetOcx() is not IMsRdpClientNonScriptable5 ns) return;
-            void SendOne(int scanCode, bool keyUp)
-            {
-                bool up = keyUp;
-                int code = scanCode;
-                ns.SendKeys(1, ref up, ref code);
-            }
-            SendOne(0x1D, false); // LCtrl down
-            SendOne(0x38, false); // LAlt down
-            SendOne(0x53, false); // Delete down
-            SendOne(0x53, true);  // Delete up
-            SendOne(0x38, true);  // LAlt up
-            SendOne(0x1D, true);  // LCtrl up
-        }
-        catch
-        {
-        }
+        uint[] keys = [FullscreenKeyInterceptLogic.VkLControl, FullscreenKeyInterceptLogic.VkLMenu, 0x2E];
+        foreach (uint key in keys) SendKey(key, isUp: false);
+        foreach (uint key in keys.Reverse()) SendKey(key, isUp: true);
     }
+
+    /// <summary>
+    /// A Ctrl tap while Alt is down: the control lets go of Alt when it loses the focus, and Alt alone opens a menu there.
+    /// </summary>
+    public void MaskHeldAlt()
+    {
+        SendKey(FullscreenKeyInterceptLogic.VkLControl, isUp: false);
+        SendKey(FullscreenKeyInterceptLogic.VkLControl, isUp: true);
+    }
+
+    public void SendKey(uint virtualKey, bool isUp)
+    {
+        if (!_connected || _disposed) return;
+        uint scan = MapVirtualKey(virtualKey, 4); // MAPVK_VK_TO_VSC_EX: 0xE0 in the high byte marks an extended key
+        bool extended = scan > 0xFF;
+        int keyData = 1 | (int)((scan & 0xFF) << 16) | (extended ? 1 << 24 : 0); // as lParam of WM_KEYDOWN
+        try { ((IMsRdpClientNonScriptable5)_rdp.GetOcx()!).SendKeys(1, ref isUp, ref keyData); }
+        catch { }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint code, uint mapType);
 
     public void DisconnectByUser()
     {
@@ -341,6 +409,7 @@ public sealed class RdpSessionHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         _userClosed = true;
+        _lineCheck.Stop();
         try { if (_connected) _rdp.Disconnect(); } catch { }
         try { _host.Dispose(); } catch { }
         try { _rdp.Dispose(); } catch { }

@@ -46,9 +46,19 @@ jobs:
             throw "Version $version is new: write its release notes in docs/release-notes/$version.md"
           }
 
-      - name: The native part, for the tests
+      # Building IronRDP takes minutes: only when its script or patch has changed
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/out/ironrdpax.*
+            native/out/IRONRDP-THIRD-PARTY-NOTICES.txt
+          key: ironrdp-${{ hashFiles('native/build-ironrdp.ps1', 'native/ironrdp-easy-print.patch') }}
+
+      - name: The native parts, for the tests
         shell: pwsh
-        run: ./native/build-native.ps1
+        run: |
+          ./native/build-native.ps1
+          ./native/build-ironrdp.ps1
 
       - name: Test
         run: dotnet test Spoke-Quadrum.slnx -c Release

@@ -1,6 +1,6 @@
 # Third-party notices
 
-`Spoke-Quadrum` (`Quadrum.exe` and `quadrum_media.dll`) carries code from the projects below under their respective MIT licenses.
+`Spoke-Quadrum` (`Quadrum.exe`, `quadrum_media.dll` and `ironrdpax.dll`) carries code from the projects below under their respective licenses.
 
 ## OpenUU (`openuu_win_media.cpp`, `openuu_win_media.h`, `VideoDisplayRenderer`)
 
@@ -68,6 +68,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## IronRDP (`ironrdpax.dll`)
+
+Source: https://github.com/Devolutions/IronRDP, MIT or Apache-2.0, copyright Devolutions Inc. and contributors.
+
+`native/build-ironrdp.ps1` builds the control from that source, with the change in `native/ironrdp-easy-print.patch`. The
+licence texts of IronRDP and of every package in it are in `IRONRDP-THIRD-PARTY-NOTICES.txt`, beside the program.
 
 ## Devolutions.MsRdpEx
 

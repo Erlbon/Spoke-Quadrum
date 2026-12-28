@@ -8,10 +8,13 @@ Back to the [README](../README.md).
 # 1. Compile quadrum_media.dll (x64, needs MSVC Build Tools or LLVM-MinGW)
 .\native\build-native.ps1
 
-# 2. Build and test
+# 2. Compile ironrdpax.dll, IronRDP's Remote Desktop control (needs Rust, and the C++ tools with CMake)
+.\native\build-ironrdp.ps1
+
+# 3. Build and test
 dotnet test
 
-# 3. Make a release zip and SHA256SUMS
+# 4. Make a release zip and SHA256SUMS
 .\pack.ps1
 ```
 
@@ -34,7 +37,7 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 | VNC | `MarcusW.VncClient` (MIT), for QEMU consoles and VNC computers |
 | Media core | `quadrum_media.dll` from OpenUU (MIT, no external dependencies) and `VideoDisplayRenderer`. Media Foundation decodes H.264 and HEVC into a WPF `WriteableBitmap`. A local loopback driver that captures, encodes and decodes verifies it |
 | Window | A strip of 28 px that hides in full screen. In single-app mode there is a badge and an `AppUserModelID` of its own. A quiet reconnect of 2 minutes shows over the dimmed last frame |
-| RDP | `Devolutions.MsRdpEx` (MIT) puts Windows' own RDP ActiveX control in the window, without hooking `mstsc.exe` |
+| RDP | `ironrdpax.dll`, the Remote Desktop control of IronRDP (MIT or Apache-2.0), in place of the one in Windows. It answers to the same calls, and `Devolutions.MsRdpEx` (MIT) has their definitions. Nothing is registered in Windows |
 | Quadrum host and viewer | Direct TLS, version 1.3, or 1.2 when either computer runs Windows 10 |
 | Sound | 48 kHz WASAPI loopback, sent as AAC-LC |
 | Voice | The microphone of each side, in the same format, in frames of its own (`0x04`). Older versions ignore them. Windows 11 leaves Quadrum's own sound out of the loopback, so that nobody hears their own voice come back. Where Windows cannot do that, the sound of the PC pauses while the other person talks |
@@ -52,14 +55,18 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
   proof cannot fix this. Only the certificate check of the browser protects that connection.
 - **A trusted computer is remembered by its SHA-256 fingerprint.** A changed certificate shows a red warning.
 - **Capture.** The full desktop comes through DXGI, and a single window through `PrintWindow`.
-- **No passwords in a session file or on the command line.**
+- **No passwords in a session file or on the command line.** Only Windows' Credential Manager keeps one, for RDP, and only when
+  the user ticks "Remember me".
 
 ## RDP details
 
 - It uses NLA when the server supports it, and warns when the identity of the server cannot be verified.
 - It applies the choices for device redirection of each computer.
 - It resizes the remote desktop when the window or the DPI changes. `OnDpiChanged` follows a change of monitor at once.
-- It forwards Windows keys only in full screen.
+- It forwards Windows keys only in full screen, through Quadrum's own keyboard hook.
+- IronRDP never remembers a password, so Quadrum asks for it in Windows' own box. It saves the password after the other
+  computer has accepted it, as `Spoke-Quadrum:<user>@<host>:<port>`, and removes it when the computer refuses it.
+- IronRDP is built from source with `native/ironrdp-easy-print.patch`. Without it, files printed on the other computer are empty.
 - `--screens` sets `UseMultimon` and `SelectedMonitors`.
 - `--rd-gateway` sets `TransportSettings2`. Roda's session JSON can do the same.
 

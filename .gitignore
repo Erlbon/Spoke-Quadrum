@@ -4,6 +4,7 @@ obj/
 publish/
 release/
 native/out/
+native/ironrdp/
 *.user
 *.suo
 *.log

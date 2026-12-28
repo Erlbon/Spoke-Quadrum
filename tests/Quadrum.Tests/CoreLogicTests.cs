@@ -290,32 +290,29 @@ public sealed class CoreLogicTests
         Assert.True(DeviceRedirectionOptions.MatchesDrive("Local Disk (C:)", selected));
         Assert.True(DeviceRedirectionOptions.MatchesDrive("D:", selected));
         Assert.True(DeviceRedirectionOptions.MatchesDrive("Data (e:)", selected));
+        Assert.True(DeviceRedirectionOptions.MatchesDrive("C:\\\0", selected)); // as the RDP control names it
         Assert.False(DeviceRedirectionOptions.MatchesDrive("Local Disk (F:)", selected));
         Assert.False(DeviceRedirectionOptions.MatchesDrive("C:", []));
     }
 
     [Fact]
-    public void DisplayMath_ComputesMsRdpedispPhysicalMmAndDeviceScale()
+    public void DisplayMath_ComputesMsRdpedispPhysicalMm()
     {
-        // 1920x1080 @ 100% -> ~508x286 mm, device scale 100
+        // 1920x1080 @ 100% -> ~508x286 mm
         var s100 = DisplayMath.ComputeRdpDisplaySettings(1921, 1080, 100);
         Assert.Equal(1920u, s100.WidthPx); // even width
         Assert.Equal(1080u, s100.HeightPx);
         Assert.Equal(100u, s100.DesktopScalePercent);
-        Assert.Equal(100u, s100.DeviceScalePercent);
         Assert.InRange(s100.PhysicalWidthMm, 505u, 511u);
         Assert.InRange(s100.PhysicalHeightMm, 283u, 289u);
 
-        // 150% desktop scale -> legal device scale step 140 (MS-RDPEDISP)
         var s150 = DisplayMath.ComputeRdpDisplaySettings(2560, 1440, 150);
         Assert.Equal(150u, s150.DesktopScalePercent);
-        Assert.Equal(140u, s150.DeviceScalePercent);
         Assert.InRange(s150.PhysicalWidthMm, 448u, 456u);
 
-        // 200% desktop scale -> legal device scale step 180; small height clamped to >= 200 mm
+        // 200% desktop scale: small height clamped to >= 200 mm
         var s200 = DisplayMath.ComputeRdpDisplaySettings(3840, 2160, 200);
         Assert.Equal(200u, s200.DesktopScalePercent);
-        Assert.Equal(180u, s200.DeviceScalePercent);
         Assert.InRange(s200.PhysicalWidthMm, 505u, 511u);
         Assert.True(s200.PhysicalHeightMm >= 200u && s200.PhysicalHeightMm <= 10000u);
     }
@@ -325,7 +322,7 @@ public sealed class CoreLogicTests
     {
         var logic = new FullscreenKeyInterceptLogic();
 
-        // RDP mode (captureSystemKeys: false): normal Win key passes through to mstscax,
+        // captureSystemKeys: false: the Win key passes through,
         // but Ctrl+Alt+Home is always caught to hand keys & bars back to Roda (2564A).
         Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: false, captureSystemKeys: false));
         Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: true, captureSystemKeys: false));
@@ -334,12 +331,16 @@ public sealed class CoreLogicTests
         Assert.Equal(FullscreenHookAction.ReleaseToRoda, logic.ProcessKey(FullscreenKeyInterceptLogic.VkHome, isUp: false, captureSystemKeys: false));
         Assert.Empty(logic.ResetAndDrainForwardedKeys());
 
-        // VNC / Quadrum Peer mode (captureSystemKeys: true): Win+D and Alt+Tab forward remotely; Win+L stays local.
+        // RDP, VNC and Quadrum Peer (captureSystemKeys: true): Win+D and Alt+Tab forward remotely; Win+L stays local.
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: false, captureSystemKeys: true));
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(0x44 /* D */, isUp: false, captureSystemKeys: true));
         Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(FullscreenKeyInterceptLogic.VkL, isUp: false, captureSystemKeys: true));
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(0x44 /* D */, isUp: true, captureSystemKeys: true));
         Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: true, captureSystemKeys: true));
+
+        // The bar comes out while Win is held: its release still reaches the other PC.
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: false, captureSystemKeys: true));
+        Assert.Equal(FullscreenHookAction.ForwardToRemote, logic.ProcessKey(FullscreenKeyInterceptLogic.VkLWin, isUp: true, captureSystemKeys: false));
 
         // Alt+Tab forwards Tab while Alt is held; normal keys pass through; draining releases held keys.
         Assert.Equal(FullscreenHookAction.PassThrough, logic.ProcessKey(0x41 /* A */, isUp: false, captureSystemKeys: true));
@@ -400,10 +401,15 @@ public sealed class CoreLogicTests
     [Theory]
     [InlineData(2308, true)]  // socket closed: the drop seen in Roda's test on 14 Dec 2026
     [InlineData(264, true)]   // timed out
-    [InlineData(2055, false)] // sign-in refused: retrying would lock the account
-    [InlineData(7943, false)] // sign-in cancelled
+    [InlineData(0, false)]    // sign-in refused or cancelled: retrying would lock the account
     public void RdpRetriesOnlyNetworkDrops(int reason, bool retry) =>
         Assert.Equal(retry, RdpDisconnect.IsNetworkDrop(reason));
+
+    [Theory]
+    [InlineData("CredSSP authentication failed.", true)]
+    [InlineData("The server closed the connection.", false)] // a saved password must survive a drop
+    public void OnlyARefusedSignInForgetsTheSavedPassword(string description, bool refused) =>
+        Assert.Equal(refused, RdpDisconnect.IsRefusedSignIn(description));
 
     [Theory]
     [InlineData(12, true)]  // the user signed out over there

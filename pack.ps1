@@ -6,8 +6,9 @@ Set-Location $PSScriptRoot
 $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
 $name = "Spoke-Quadrum-$version-win-x64"
 
-Write-Host "==> 1/3 Compiling native quadrum_media.dll..."
+Write-Host "==> 1/3 Compiling native quadrum_media.dll and ironrdpax.dll..."
 & (Join-Path $PSScriptRoot "native\build-native.ps1")
+& (Join-Path $PSScriptRoot "native\build-ironrdp.ps1")
 
 if (Test-Path release) { Remove-Item release -Recurse -Force }
 
@@ -23,7 +24,7 @@ foreach ($withDotNet in $true, $false) {
     Copy-Item LICENSE, THIRD-PARTY-NOTICES.md, README.md, part.json $dir -Force
     if ($withDotNet) { Copy-Item (Join-Path (Split-Path (Get-Command dotnet).Source) "ThirdPartyNotices.txt") "$dir\DOTNET-THIRD-PARTY-NOTICES.txt" }
 
-    $needed = 'Quadrum.exe', 'quadrum_media.dll', 'Interop.MSTSCLib.dll', 'AxInterop.MSTSCLib.dll', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
+    $needed = 'Quadrum.exe', 'quadrum_media.dll', 'ironrdpax.dll', 'IRONRDP-THIRD-PARTY-NOTICES.txt', 'Interop.MSTSCLib.dll', 'AxInterop.MSTSCLib.dll', 'part.json', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
     if ($withDotNet) { $needed += 'DOTNET-THIRD-PARTY-NOTICES.txt', 'coreclr.dll' }
     foreach ($need in $needed) {
         if (-not (Test-Path (Join-Path $dir $need))) { throw "$need is missing from release staging folder." }

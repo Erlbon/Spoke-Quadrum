@@ -85,7 +85,7 @@ The file is in `%LOCALAPPDATA%\Spoke-Quadrum`, or in the folder that you give wi
 
 ### Remote Desktop (RDP)
 
-Windows warns you when it cannot verify the other computer. You can continue after the warning. Continue only on a network
+Quadrum warns you when it cannot verify the other computer. You can continue after the warning. Continue only on a network
 that you trust. Quadrum uses Network Level Authentication when the server has it, but it also connects to servers without it.
 
 ### VNC
@@ -104,7 +104,7 @@ in the folder `.ssh` of your user profile.
 | Session | What happens to the password |
 |---|---|
 | VNC password, Quadrum PIN | Quadrum asks for it and keeps it in memory for the session. It does not save it |
-| RDP | Windows asks for it in its own window. If you choose to save it there, Windows keeps it, not Quadrum |
+| RDP | Quadrum asks for it in the password window of Windows. If you tick "Remember me", Windows keeps it in its Credential Manager, under a name that starts with `Spoke-Quadrum:`. If the other computer refuses it, Quadrum removes it and asks again |
 | SSH | `ssh.exe` asks for it in the terminal. Quadrum does not save it |
 
 There is no option for a password on the command line. Other programs on your PC can read a command line.

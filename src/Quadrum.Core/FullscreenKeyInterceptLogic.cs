@@ -51,8 +51,7 @@ public sealed class FullscreenKeyInterceptLogic
 
     /// <summary>
     /// Decides what the fullscreen hook should do with <paramref name="vkCode"/>.
-    /// When <paramref name="captureSystemKeys"/> is false (e.g. native RDP whose own hook captures
-    /// Windows keys in fullscreen), only <c>Ctrl+Alt+Home</c> is intercepted.
+    /// When <paramref name="captureSystemKeys"/> is false, only <c>Ctrl+Alt+Home</c> is intercepted.
     /// </summary>
     public FullscreenHookAction ProcessKey(uint vkCode, bool isUp, bool captureSystemKeys)
     {
@@ -64,12 +63,12 @@ public sealed class FullscreenKeyInterceptLogic
             return isUp ? FullscreenHookAction.PassThrough : FullscreenHookAction.ReleaseToRoda;
         }
 
-        if (!captureSystemKeys)
-            return FullscreenHookAction.PassThrough;
-
         // Release any key whose down event was previously forwarded so nothing sticks remotely.
         if (isUp && _forwardedDownKeys.Remove(vkCode))
             return FullscreenHookAction.ForwardToRemote;
+
+        if (!captureSystemKeys)
+            return FullscreenHookAction.PassThrough;
 
         // Never hijack Win+L (local workstation lock).
         if (vkCode == VkL && IsWinDown)
