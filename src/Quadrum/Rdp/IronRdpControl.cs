@@ -20,6 +20,9 @@ internal sealed class IronRdpControl : AxMsRdpClient9NotSafeForScripting
         return control;
     }
 
+    /// <summary>IronRDP does not claim its keys, and WPF then keeps Tab and the arrow keys to move the focus.</summary>
+    protected override bool IsInputKey(System.Windows.Forms.Keys keyData) => true;
+
     private delegate int DllGetClassObject(ref Guid clsid, ref Guid iid, out IClassFactory factory);
 
     [ComImport, Guid("00000001-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

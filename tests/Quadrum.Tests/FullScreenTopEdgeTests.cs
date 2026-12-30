@@ -2,12 +2,14 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Forms.Integration;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Quadrum.Core;
 using Quadrum.Rdp;
 using Quadrum.UI;
 using Xunit;
+using Forms = System.Windows.Forms;
 
 namespace Quadrum.Tests;
 
@@ -102,6 +104,24 @@ public class FullScreenTopEdgeTests
 
         Assert.Empty(asked);
         window.Close();
+        host.Dispose();
+    });
+
+    // A key that is not claimed for the session goes to WPF, which kept Tab and the arrow keys to move the focus
+    [Fact]
+    public void RemoteDesktop_KeysThatMoveTheFocusGoToTheSession() => OnWindowThread(() =>
+    {
+        var host = new RdpSessionHost(new SessionLaunchOptions { Protocol = "rdp", Host = "10.255.255.1", Username = "nobody" });
+        host.Prepare(640, 480);
+        var control = ((WindowsFormsHost)host.Element).Child!;
+
+        var answers = new[] { 0x09 /* Tab */, 0x0D /* Enter */, 0x1B /* Esc */, 0x25 /* Left */, 0x28 /* Down */, 0x41 /* A */ }.Select(key =>
+        {
+            var press = Forms.Message.Create(control.Handle, 0x0100 /* WM_KEYDOWN */, key, 1);
+            return (key, control.PreProcessControlMessage(ref press));
+        });
+
+        Assert.All(answers, a => Assert.Equal((a.key, Forms.PreProcessControlState.MessageNeeded), a));
         host.Dispose();
     });
 
