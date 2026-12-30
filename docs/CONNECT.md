@@ -2,12 +2,19 @@
 
 Back to the [README](../README.md).
 
-Roda starts Quadrum with the right settings. On this page you see how to do the same with commands, and what each kind of
+Roda starts Quadrum with the right settings. On this page you see how to do the same without Roda, and what each kind of
 session does with your data.
 
 ## Start a session
 
-Open a terminal in the folder of `Quadrum.exe`. These are examples:
+Open `Quadrum.exe`. Type the name or address of the other computer, choose the kind of connection, and press **Connect**. If it
+does not use the usual port, type the port after a colon, for example `Work-PC:3390`.
+
+Quadrum keeps the computers that you open there under **Used before**: the name, the kind and the user name, but never a
+password. Press one to connect again, or **Remove** to take it out. The list is in the file `used-computers.json` in
+`%LOCALAPPDATA%\Spoke-Quadrum`.
+
+You can also use commands. Open a terminal in the folder of `Quadrum.exe`. These are examples:
 
 ```powershell
 .\Quadrum.exe --protocol rdp     --host 192.168.1.20

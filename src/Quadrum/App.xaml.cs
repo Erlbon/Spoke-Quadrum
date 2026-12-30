@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Windows;
 using Quadrum.Core;
 using Quadrum.Host;
@@ -31,13 +32,19 @@ public partial class App : Application
         {
             win = _options.RunMode switch
             {
-                QuadrumRunMode.About => new AboutWindow(owner: null),
+                QuadrumRunMode.Start => new StartWindow(new UsedComputers(_options.ResolveConfigDir())),
                 QuadrumRunMode.Host => new HostStatusWindow(_options),
                 _ => new ViewerWindow(_options),
             };
         }
         catch (SocketException ex) when (_options.RunMode == QuadrumRunMode.Host)
         {
+            AllowSetForegroundWindow(-1 /* any program: the one that shares */);
+            if (ex.SocketErrorCode == SocketError.AddressAlreadyInUse && SharingPipe.Ask(SharingPipe.NameFor(service: false), "show") != null)
+            {
+                Shutdown(); // it is shared already, and that window came to the front
+                return;
+            }
             MessageDialog.Show(null, QuadrumHostServer.PortErrorText(_options.Port, ex));
             ExitCode = QuadrumExitCodes.ConnectFailed;
             Shutdown();
@@ -50,6 +57,9 @@ public partial class App : Application
         };
         win.Show();
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
 
     // Windows shuts down or signs out. Closing the window here would wait for the Remote Desktop sign-in dialog, which nobody answers.
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e) => Environment.Exit(QuadrumExitCodes.NormalClose);

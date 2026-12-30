@@ -24,6 +24,7 @@ public sealed class HostStatusWindow : Window
     private readonly TextBlock _statusText;
     private readonly StackPanel _visitorRows = new();
     private readonly SharingSign _sign;
+    private readonly SharingPipe? _pipe;
     private readonly TextBox _webUrlBox;
     private readonly CheckBox _webToggle;
     private readonly TalkButton _talk;
@@ -80,6 +81,11 @@ public sealed class HostStatusWindow : Window
             _server.Dispose();
             throw;
         }
+        _pipe = SharingPipe.Open(SharingPipe.NameFor(service: false), _server.Access, show: () => Dispatcher.BeginInvoke(() =>
+        {
+            WindowState = WindowState.Normal;
+            Activate();
+        }));
         _statusText.Text = $"Quadrum Host listening on port {_server.BoundPort}";
 
         var root = new StackPanel { Margin = new Thickness(18) };
@@ -197,6 +203,7 @@ public sealed class HostStatusWindow : Window
 
         Closed += (_, _) =>
         {
+            _pipe?.Dispose();
             _webServer?.Dispose();
             _clipboard.Dispose();
             _server.Dispose();

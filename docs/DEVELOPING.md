@@ -45,6 +45,7 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 | Voice | The microphone of each side, in the same format, in frames of its own (`0x04`). Older versions ignore them. Windows 11 leaves Quadrum's own sound out of the loopback, so that nobody hears their own voice come back. Where Windows cannot do that, the sound of the PC pauses while the other person talks |
 | Browser viewer | One HTML5 page with WebCodecs H.264 over HTTPS, with no external URLs and no administrator rights |
 | Service | An MIT port of OpenUU's supervisor, which runs as `NT AUTHORITY\SYSTEM` |
+| Who is connected | Whoever shares this PC answers on a named pipe, `Spoke-Quadrum-sharing-<Windows session>`, with `-service` after it for the service. Only programs in that Windows session can ask, never one on the network. A question is `list`, `show` or `disconnect <id>`, and the answer is one line of JSON (`SharingPipe`). Roda shows it in its Machines panel |
 | Terminals | `ssh.exe` and `wsl.exe` in the terminal of `Roda.TerminalCore` |
 
 ## Design rules

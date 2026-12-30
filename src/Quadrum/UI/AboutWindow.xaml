@@ -56,9 +56,6 @@
             </BulletDecorator>
             <Button Click="OnFeedback" HorizontalAlignment="Left" Margin="0,12,0,12" ToolTip="Opens a public page on GitHub with Quadrum's and Windows' versions filled in. Nothing is sent until you send it there.">Send feedback...</Button>
             <TextBlock x:Name="Note" Style="{StaticResource Quiet}" Foreground="{DynamicResource QuadrumDangerText}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
-            <TextBlock x:Name="FirstSteps" Margin="0,0,0,12" TextWrapping="Wrap" Visibility="Collapsed">
-                To open another computer, choose it in Roda's list of machines. Without Roda, <Hyperlink NavigateUri="https://github.com/Erlbon/Spoke-Quadrum#first-steps">start Quadrum with a command</Hyperlink>.
-            </TextBlock>
             <TextBlock Style="{StaticResource Quiet}">
                 <Run x:Name="Version" />   ·   Apache License 2.0   ·   <Hyperlink NavigateUri="https://github.com/Erlbon/Spoke-Quadrum">Quadrum on GitHub</Hyperlink>   ·   <Hyperlink NavigateUri="https://github.com/Erlbon/Roda">the Roda Works</Hyperlink>
             </TextBlock>

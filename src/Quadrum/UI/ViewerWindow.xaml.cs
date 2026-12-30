@@ -628,6 +628,8 @@ public partial class ViewerWindow : Window
                 audioEnabled: _options.Devices?.AudioPlayback ?? true,
                 ct,
                 _activeRemoteScreen).ConfigureAwait(false);
+            if (_quadrumUser != null)
+                new UsedComputers(_options.ResolveConfigDir()).RememberUser(_options.Protocol, _options.Host, _options.Port, _quadrumUser);
 
             _ = Dispatcher.BeginInvoke(() =>
             {
