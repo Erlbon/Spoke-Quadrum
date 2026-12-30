@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -14,13 +15,12 @@ namespace Quadrum.UI;
 
 /// <summary>
 /// Interactive LAN / Tailscale host window for <c>Quadrum.exe --host-mode</c> (cards 2911A, 2912A).
-/// Displays the local IP addresses, TCP port, TLS SHA-256 fingerprint, and one-time/configured access PIN.
+/// Displays the local IP addresses, TCP port, user name and TLS SHA-256 fingerprint.
 /// </summary>
 public sealed class HostStatusWindow : Window
 {
     private readonly QuadrumHostServer _server;
     private readonly TextBlock _statusText;
-    private readonly TextBox _pinBox;
     private readonly StackPanel _visitorRows = new();
     private readonly SharingSign _sign;
     private readonly TextBox _webUrlBox;
@@ -88,7 +88,7 @@ public sealed class HostStatusWindow : Window
         });
         root.Children.Add(new TextBlock
         {
-            Text = "With the access PIN, another computer can see and control this one. Connections are direct: Quadrum uses no server on the internet.",
+            Text = "On the other computer, sign in with your Windows user and password. You are told here, and can say no. Without them, you have to let the person in. Connections are direct: Quadrum uses no server on the internet.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 12),
@@ -101,20 +101,8 @@ public sealed class HostStatusWindow : Window
             : $"127.0.0.1:{_server.BoundPort}";
 
         AddReadOnlyField(root, "Address (LAN / Tailscale)", addresses, mono: true);
-        _pinBox = AddReadOnlyField(root, "Access PIN", _server.Access.Pin, mono: true);
+        AddReadOnlyField(root, "User name", WindowsIdentity.GetCurrent().Name, mono: true);
         AddReadOnlyField(root, "TLS SHA-256 fingerprint", _server.CertFingerprint, mono: true);
-
-        var askFirst = new CheckBox
-        {
-            Content = "Ask me first when someone wants in",
-            IsChecked = true,
-            Margin = new Thickness(0, 6, 0, 4),
-            ToolTip = "Turn this off when you leave this PC and will connect to it yourself. The PIN is then enough, and gives control.",
-        };
-        LocalPerson.Only(askFirst);
-        askFirst.Checked += (_, _) => _server.Access.Ask = AskFirst;
-        askFirst.Unchecked += (_, _) => _server.Access.Ask = null;
-        root.Children.Add(askFirst);
 
         // Opt-in LAN browser viewer (cards 2578A, 2912A: off by default unless --web-port is set or ticked)
         _webToggle = new CheckBox
@@ -169,7 +157,6 @@ public sealed class HostStatusWindow : Window
         if (options.WebPort > 0) SyncWebServer();
 
         root.Children.Add(CreateVisitorList());
-        ShowVisitors();
         root.Children.Add(CreateTalkRow());
         ShowVoice();
         root.Children.Add(_statusText);
@@ -179,19 +166,6 @@ public sealed class HostStatusWindow : Window
         var aboutText = new TextBlock(about) { VerticalAlignment = VerticalAlignment.Center };
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var copyPin = new Button
-        {
-            Content = "Copy PIN",
-            MinWidth = 92,
-            Margin = new Thickness(0, 0, 8, 0),
-        };
-        AutomationProperties.SetName(copyPin, "Copy PIN");
-        copyPin.Click += (_, _) =>
-        {
-            try { Clipboard.SetText(_server.Access.Pin); } catch { }
-            _statusText.Text = "PIN copied to clipboard.";
-        };
-
         var stop = new Button
         {
             Content = "Stop sharing",
@@ -200,10 +174,10 @@ public sealed class HostStatusWindow : Window
         AutomationProperties.SetName(stop, "Stop sharing");
         stop.Click += (_, _) => Close();
 
-        buttons.Children.Add(copyPin);
         buttons.Children.Add(stop);
         root.Children.Add(new DockPanel { Children = { aboutText, buttons } });
         Content = root;
+        ShowVisitors();
 
         Closed += (_, _) =>
         {
@@ -213,8 +187,8 @@ public sealed class HostStatusWindow : Window
         };
     }
 
-    private Task<VisitorAccess> AskFirst(string name, string address, CancellationToken ct) =>
-        LetInWindow.AskAsync(Dispatcher, name, address, ct);
+    private Task<VisitorAccess> AskFirst(VisitorRequest request, CancellationToken ct) =>
+        LetInWindow.AskAsync(Dispatcher, request, ct);
 
     private StackPanel CreateVisitorList()
     {
@@ -225,7 +199,6 @@ public sealed class HostStatusWindow : Window
 
     private void ShowVisitors()
     {
-        _pinBox.Text = _server.Access.Pin; // new after someone was disconnected
         var visitors = _server.Access.Visitors;
         _visitorRows.Children.Clear();
         foreach (var visitor in visitors) _visitorRows.Children.Add(CreateVisitorRow(visitor));
@@ -261,12 +234,12 @@ public sealed class HostStatusWindow : Window
             menu.IsOpen = true;
         };
 
-        var disconnect = new Button { Content = "Disconnect", MinWidth = 92, ToolTip = "They need the new PIN to come back. The others stay connected." };
+        var disconnect = new Button { Content = "Disconnect", MinWidth = 92, ToolTip = "They cannot come back unless you let them in again. The others stay connected." };
         AutomationProperties.SetName(disconnect, $"Disconnect {visitor.Name}");
         disconnect.Click += (_, _) =>
         {
             _server.Access.Disconnect(visitor);
-            _statusText.Text = $"{visitor.Name} is disconnected. There is a new PIN.";
+            _statusText.Text = $"{visitor.Name} is disconnected.";
         };
 
         var where = new Run($"  {visitor.Address}, since {visitor.Since:HH:mm}") { FontSize = 12 };
@@ -331,7 +304,7 @@ public sealed class HostStatusWindow : Window
         };
     }
 
-    private static TextBox AddReadOnlyField(Panel parent, string label, string value, bool mono)
+    private static void AddReadOnlyField(Panel parent, string label, string value, bool mono)
     {
         parent.Children.Add(new TextBlock
         {
@@ -350,7 +323,6 @@ public sealed class HostStatusWindow : Window
         };
         AutomationProperties.SetName(box, label);
         parent.Children.Add(box);
-        return box;
     }
 
     private static IEnumerable<string> GetLocalIpv4Addresses()

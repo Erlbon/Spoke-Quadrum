@@ -17,7 +17,7 @@ namespace Quadrum.Peer;
 public sealed class QuadrumPeerClient : IDisposable
 {
     private static readonly TimeSpan StepTime = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan LetInTime = TimeSpan.FromSeconds(45); // the other PC refuses by itself after 30
+    private static readonly TimeSpan LetInMargin = TimeSpan.FromSeconds(15); // on top of the time that the other PC gives its person
 
     private readonly TrustedHostStore _trustStore;
     private readonly VideoDisplayRenderer _renderer;
@@ -49,8 +49,14 @@ public sealed class QuadrumPeerClient : IDisposable
     public bool ViewOnly { get; private set; }
     public event Action? AccessChanged;
 
-    /// <summary>The PIN is right, and the person at the other PC is asked now.</summary>
-    public event Action? WaitingToBeLetIn;
+    /// <summary>The person at the other PC is asked now, for so many seconds. True: this viewer gets control when nobody answers.</summary>
+    public event Action<int, bool>? WaitingToBeLetIn;
+
+    /// <summary>
+    /// Asks for a Windows user of the other PC. The argument tells whether a person there can be asked instead.
+    /// Null: the user cancelled.
+    /// </summary>
+    public Func<bool, SignInChoice?> AskSignIn { get; set; } = _ => new SignInChoice(Account: null);
 
     public event Action<string>? Disconnected;
 
@@ -154,19 +160,40 @@ public sealed class QuadrumPeerClient : IDisposable
             }
 
             stepCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            string? pin = promptPin();
-            if (string.IsNullOrEmpty(pin))
+            string? proof = null;
+            string? token = null;
+            NegotiateAuthentication? account = null;
+            if (challenge.SignIn)
             {
-                CloseConnection();
-                return (false, "Access PIN cancelled.", false);
+                if (AskSignIn(challenge.CanAsk) is not { } choice)
+                {
+                    CloseConnection();
+                    return (false, "Signing in was cancelled.", false);
+                }
+                if (choice.Account != null)
+                {
+                    account = WindowsSignIn.Prove(_ssl, choice.Account);
+                    token = account.GetOutgoingBlob((string?)null, out _);
+                }
+            }
+            else // up to 0.1.9.2
+            {
+                string? pin = promptPin();
+                if (string.IsNullOrEmpty(pin))
+                {
+                    CloseConnection();
+                    return (false, "Access PIN cancelled.", false);
+                }
+                proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
             }
 
+            using var signIn = account;
             stepCts.CancelAfter(StepTime);
-            string proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
             await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
             {
                 Type = "auth",
                 PinProof = proof,
+                Token = token,
                 Voice = true,
                 HostName = Environment.MachineName,
             }, step).ConfigureAwait(false);
@@ -176,10 +203,19 @@ public sealed class QuadrumPeerClient : IDisposable
                     ? QuadrumFraming.DecodeControl(frame.Payload)
                     : null;
             var ack = await ReadAnswerAsync().ConfigureAwait(false);
+            while (ack is { Type: "auth_token" } && signIn != null)
+            {
+                await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
+                {
+                    Type = "auth_token",
+                    Token = signIn.GetOutgoingBlob(ack.Token, out _),
+                }, step).ConfigureAwait(false);
+                ack = await ReadAnswerAsync().ConfigureAwait(false);
+            }
             if (ack?.Type == "asking")
             {
-                stepCts.CancelAfter(LetInTime);
-                WaitingToBeLetIn?.Invoke();
+                stepCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(ack.Seconds, 0, 60)) + LetInMargin);
+                WaitingToBeLetIn?.Invoke(ack.Seconds, ack.GetsControl);
                 ack = await ReadAnswerAsync().ConfigureAwait(false);
             }
             if (ack == null)

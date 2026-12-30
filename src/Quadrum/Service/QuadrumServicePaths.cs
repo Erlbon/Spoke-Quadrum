@@ -4,7 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Quadrum.Core;
-using Quadrum.Core.Protocol;
 
 namespace Quadrum.Service;
 
@@ -42,7 +41,7 @@ public static class QuadrumServiceConstants
 
     /// <summary>
     /// Creates the data folder for SYSTEM and administrators only. A folder that anyone else owns or put something in
-    /// is set aside under another name, because its PIN and key may be known to them.
+    /// is set aside under another name, because its key may be known to them.
     /// </summary>
     public static void EnsureProgramDataDirectories()
     {
@@ -78,7 +77,6 @@ public static class QuadrumServiceConstants
 public sealed class QuadrumHostConfig
 {
     public int HostPort { get; set; } = SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
-    public string HostPin { get; set; } = "";
 }
 
 public static class QuadrumHostConfigStore
@@ -103,32 +101,26 @@ public static class QuadrumHostConfigStore
         }
         catch (JsonException ex)
         {
-            // Keep the damaged file: the PIN and port that the user chose are still in it.
+            // Keep the damaged file: the port that the user chose is still in it.
             string kept = path + ".bad";
             try
             {
                 File.Move(path, kept, overwrite: true);
-                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}). It is kept as {kept}. A new file has a new PIN and the usual port.");
+                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}). It is kept as {kept}. A new file has the usual port.");
             }
             catch (Exception move) when (move is IOException or UnauthorizedAccessException)
             {
                 mayWrite = false;
-                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}) and was left as it is. This run uses a new PIN and the usual port.");
+                QuadrumServiceConstants.AppendLog($"host-config.json is damaged ({ex.Message}) and was left as it is. This run uses the usual port.");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             mayWrite = false;
-            QuadrumServiceConstants.AppendLog($"host-config.json could not be read ({ex.Message}) and was left as it is. This run uses a new PIN and the usual port.");
+            QuadrumServiceConstants.AppendLog($"host-config.json could not be read ({ex.Message}) and was left as it is. This run uses the usual port.");
         }
 
         bool dirty = false;
-        bool isOldSixDigitPin = cfg.HostPin?.Length == 6 && cfg.HostPin.All(char.IsAsciiDigit);
-        if (string.IsNullOrWhiteSpace(cfg.HostPin) || isOldSixDigitPin)
-        {
-            cfg.HostPin = QuadrumTlsIdentity.GeneratePin();
-            dirty = true;
-        }
         if (cfg.HostPort is < 1 or > 65535)
         {
             cfg.HostPort = SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
@@ -141,12 +133,11 @@ public static class QuadrumHostConfigStore
         return cfg;
     }
 
-    /// <summary>Saves the port and keeps the PIN. Returns true if the port changed.</summary>
+    /// <summary>Saves the port. Returns true if it changed.</summary>
     /// <exception cref="IOException">The file could not be read or written. An existing file is then left as it is.</exception>
     public static bool SetPort(string path, int port)
     {
-        // LoadOrCreate goes on with a new PIN when it cannot read the file. That PIN must not replace the user's.
-        if (File.Exists(path)) File.ReadAllText(path);
+        if (File.Exists(path)) File.ReadAllText(path); // LoadOrCreate goes on without a file that it cannot read
         var cfg = LoadOrCreate(path);
         if (cfg.HostPort == port) return false;
         cfg.HostPort = port;

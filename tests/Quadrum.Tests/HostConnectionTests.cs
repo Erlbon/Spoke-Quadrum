@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Quadrum.Core.Protocol;
 using Quadrum.Host;
+using Quadrum.Peer;
 using Xunit;
 
 namespace Quadrum.Tests;
@@ -14,26 +15,25 @@ namespace Quadrum.Tests;
 /// <summary>What the host answers over the network, without a window and without a picture.</summary>
 public sealed class HostConnectionTests
 {
-    private const string Pin = "made-up-pin";
-
     [Fact]
     public async Task Host_RefusesAProofMadeForAnotherCertificate()
     {
-        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: Pin);
+        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0);
         host.Start();
-        using var interceptor = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
+        using var interceptor = new QuadrumHostServer(IPAddress.Loopback, port: 0);
+        interceptor.Start();
 
         // A computer in between passes on the proof of a client that saw the certificate of that computer
-        Assert.False((await SignInAsync(host, QuadrumTlsIdentity.Sha256Fingerprint(interceptor))).Accepted);
-        Assert.True((await SignInAsync(host, host.CertFingerprint)).Accepted);
+        Assert.False((await SignInAsync(host, seen: interceptor)).Accepted);
+        Assert.True((await SignInAsync(host, seen: host)).Accepted);
     }
 
     [Fact]
     public async Task Host_AnswersCtrlAltDelWhenItCannotSendIt()
     {
-        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: Pin);
+        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0);
         host.Start();
-        var answer = await SignInAsync(host, host.CertFingerprint, askForCtrlAltDel: true);
+        var answer = await SignInAsync(host, seen: host, askForCtrlAltDel: true);
         Assert.Equal("shortcut_refused", answer.Type);
         Assert.Contains("Ctrl+Alt+Del", answer.Reason);
     }
@@ -42,9 +42,9 @@ public sealed class HostConnectionTests
     public async Task ServiceHost_PassesCtrlAltDelOnWithoutARefusal()
     {
         using var asked = new ManualResetEventSlim();
-        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: Pin) { OnRequestSas = asked.Set };
+        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0) { OnRequestSas = asked.Set };
         host.Start();
-        var answer = await SignInAsync(host, host.CertFingerprint, askForCtrlAltDel: true);
+        var answer = await SignInAsync(host, seen: host, askForCtrlAltDel: true);
         Assert.Equal("pong", answer.Type);
         Assert.True(asked.Wait(TimeSpan.FromSeconds(5)));
     }
@@ -53,7 +53,7 @@ public sealed class HostConnectionTests
     public async Task BrowserViewer_AnswersCtrlAltDel()
     {
         using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
-        using var server = new QuadrumWebViewerServer(IPAddress.Loopback, port: 0, certificate, new HostAccess(Pin));
+        using var server = new QuadrumWebViewerServer(IPAddress.Loopback, port: 0, certificate, new HostAccess { Ask = (_, _) => Task.FromResult(VisitorAccess.Control) });
         server.Start();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var ws = new ClientWebSocket();
@@ -69,8 +69,9 @@ public sealed class HostConnectionTests
         Task SendAsync(object message) =>
             ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message), WebSocketMessageType.Text, true, cts.Token);
 
-        string nonce = (await ReadAsync()).GetProperty("nonce").GetString()!;
-        await SendAsync(new { type = "auth", pinProof = QuadrumTlsIdentity.ComputePinProof(Pin, nonce, "web") });
+        await ReadAsync();
+        await SendAsync(new { type = "auth" });
+        Assert.Equal("asking", (await ReadAsync()).GetProperty("type").GetString());
         Assert.True((await ReadAsync()).GetProperty("accepted").GetBoolean());
         await SendAsync(new { type = "shortcut", shortcut = "CtrlAltDel" });
         Assert.Equal("shortcut_refused", (await ReadAsync()).GetProperty("type").GetString());
@@ -85,7 +86,7 @@ public sealed class HostConnectionTests
         try
         {
             int port = ((IPEndPoint)other.LocalEndpoint).Port;
-            using var host = new QuadrumHostServer(IPAddress.Loopback, port, Pin);
+            using var host = new QuadrumHostServer(IPAddress.Loopback, port);
             var error = Assert.Throws<SocketException>(host.Start);
             string text = QuadrumHostServer.PortErrorText(port, error);
             Assert.Contains($"port {port}", text);
@@ -98,23 +99,36 @@ public sealed class HostConnectionTests
         Assert.Contains("--port 65525", QuadrumHostServer.PortErrorText(65535, new SocketException((int)SocketError.AccessDenied)));
     }
 
-    /// <summary>Signs in as a client that saw a certificate with this fingerprint. Returns the last answer of the host.</summary>
-    private static async Task<ControlMessage> SignInAsync(QuadrumHostServer host, string seenFingerprint, bool askForCtrlAltDel = false)
+    private static async Task<SslStream> ConnectAsync(QuadrumHostServer host, CancellationToken ct)
+    {
+        var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, host.BoundPort, ct);
+        var ssl = new SslStream(tcp.GetStream(), false,
+            (_, cert, _, _) => QuadrumTlsIdentity.Sha256Fingerprint(cert!) == host.CertFingerprint);
+        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "127.0.0.1" }, ct);
+        return ssl;
+    }
+
+    /// <summary>Signs in as the Windows user who runs the tests, with a proof for the certificate of <paramref name="seen"/>.</summary>
+    private static async Task<ControlMessage> SignInAsync(QuadrumHostServer host, QuadrumHostServer seen, bool askForCtrlAltDel = false)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var tcp = new TcpClient();
-        await tcp.ConnectAsync(IPAddress.Loopback, host.BoundPort, cts.Token);
-        using var ssl = new SslStream(tcp.GetStream(), false,
-            (_, cert, _, _) => QuadrumTlsIdentity.Sha256Fingerprint(cert!) == host.CertFingerprint);
-        await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "127.0.0.1" }, cts.Token);
+        using var ssl = await ConnectAsync(host, cts.Token);
+        using var seenSsl = await ConnectAsync(seen, cts.Token);
         using var writeLock = new SemaphoreSlim(1, 1);
         async Task<ControlMessage> ReadAsync() =>
             QuadrumFraming.DecodeControl((await QuadrumFraming.ReadFrameAsync(ssl, cts.Token))!.Value.Payload)!;
         Task SendAsync(ControlMessage message) => QuadrumFraming.WriteControlAsync(ssl, writeLock, message, cts.Token);
 
-        string proof = QuadrumTlsIdentity.ComputePinProof(Pin, (await ReadAsync()).Nonce!, seenFingerprint);
-        await SendAsync(new ControlMessage { Type = "auth", PinProof = proof });
+        await ReadAsync();
+        using var proof = WindowsSignIn.Prove(seenSsl, CredentialCache.DefaultNetworkCredentials);
+        await SendAsync(new ControlMessage { Type = "auth", Token = proof.GetOutgoingBlob((string?)null, out _) });
         var answer = await ReadAsync();
+        while (answer.Type == "auth_token")
+        {
+            await SendAsync(new ControlMessage { Type = "auth_token", Token = proof.GetOutgoingBlob(answer.Token, out _) });
+            answer = await ReadAsync();
+        }
         if (!askForCtrlAltDel) return answer;
 
         await SendAsync(new ControlMessage { Type = "shortcut", Shortcut = "CtrlAltDel" });

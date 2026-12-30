@@ -317,13 +317,19 @@
                                 VerticalContentAlignment="Stretch" />
 
                 <!-- a colour of its own: the area behind it is dark in the light theme too -->
-                <TextBlock x:Name="PlaceholderText"
-                           Text="Connecting…"
-                           Foreground="#9AA4B5"
-                           FontSize="13"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           IsHitTestVisible="False" />
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock x:Name="PlaceholderText"
+                               Text="Connecting…"
+                               Foreground="#9AA4B5"
+                               FontSize="13"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="CountdownText"
+                               Visibility="Collapsed"
+                               Foreground="#E6E9EF"
+                               FontSize="64"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
 
                 <!-- Full screen: who talks, since the bar with the microphone is hidden there. Hangs from the top edge, which hides its upper corners -->
                 <ui:CutBorder x:Name="TalkSign"

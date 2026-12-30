@@ -5,7 +5,7 @@ using System.Text;
 namespace Quadrum.Core.Protocol;
 
 /// <summary>
-/// Manages the host's self-signed X.509 TLS certificate and constant-time HMAC-SHA256 PIN challenge/response.
+/// Manages the host's self-signed X.509 TLS certificate.
 /// Zero third-party servers or phone-home (card 2912A).
 /// </summary>
 public static class QuadrumTlsIdentity
@@ -94,28 +94,12 @@ public static class QuadrumTlsIdentity
         return Convert.ToHexString(buf);
     }
 
-    /// <summary>
-    /// 12 characters (about 59 bits): whoever receives a PIN proof can test guesses offline, so a short PIN would fall at once.
-    /// Leaves out i, l, o, 0 and 1, which are easy to misread.
-    /// </summary>
-    public static string GeneratePin() =>
-        RandomNumberGenerator.GetString("abcdefghjkmnpqrstuvwxyz23456789", 12);
-
-    /// <summary>Channel-bound HMAC-SHA256 proof binding PIN, server nonce, and server certificate fingerprint.</summary>
+    /// <summary>For a host up to 0.1.9.2: a proof that binds the PIN to its nonce and certificate fingerprint.</summary>
     public static string ComputePinProof(string pin, string nonceHex, string certFingerprint)
     {
         byte[] key = Encoding.UTF8.GetBytes((pin ?? "").Trim());
         byte[] msg = Encoding.UTF8.GetBytes($"{nonceHex}|{certFingerprint}");
         byte[] mac = HMACSHA256.HashData(key, msg);
         return Convert.ToHexString(mac);
-    }
-
-    public static bool VerifyPinProof(string expectedPin, string nonceHex, string certFingerprint, string providedHex)
-    {
-        if (string.IsNullOrWhiteSpace(providedHex)) return false;
-        string expected = ComputePinProof(expectedPin, nonceHex, certFingerprint);
-        byte[] a = Encoding.UTF8.GetBytes(expected);
-        byte[] b = Encoding.UTF8.GetBytes(providedHex.Trim().ToUpperInvariant());
-        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
     }
 }

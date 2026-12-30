@@ -36,11 +36,13 @@ public sealed class WebViewerServerTests
     public async Task WebViewerServer_ServesSelfContainedHtmlAndStreamsH264OverWebSocket()
     {
         using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
+        var answer = VisitorAccess.Refused;
+        var access = new HostAccess { Ask = (_, _) => Task.FromResult(answer) };
         using var server = new QuadrumWebViewerServer(
             IPAddress.Loopback,
             port: 0,
             certificate,
-            new HostAccess("519283"),
+            access,
             hostName: "Web-Test",
             syntheticFrameGenerator: PaintFrame);
         server.Start();
@@ -63,7 +65,7 @@ public sealed class WebViewerServerTests
                 ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None));
         }
 
-        // 2. Wrong PIN over WebSocket is rejected
+        // 2. Someone who is refused gets no picture
         using (var ws = NewWebSocket())
         {
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
@@ -71,23 +73,25 @@ public sealed class WebViewerServerTests
             using var chDoc = JsonDocument.Parse(challengeJson);
             Assert.Equal("challenge", chDoc.RootElement.GetProperty("type").GetString());
 
-            await SendTextAsync(ws, """{"type":"auth","pinProof":"0000"}""");
+            await SendTextAsync(ws, """{"type":"auth"}""");
+            Assert.Contains("asking", await ReadTextAsync(ws));
             string ackJson = await ReadTextAsync(ws);
             using var ackDoc = JsonDocument.Parse(ackJson);
             Assert.False(ackDoc.RootElement.GetProperty("accepted").GetBoolean());
         }
 
-        // 3. Valid HMAC PIN proof succeeds and receives binary H.264 video packets
+        // 3. Someone who is let in receives binary H.264 video packets
+        answer = VisitorAccess.Control;
         using (var ws = NewWebSocket())
         {
             ws.Options.SetRequestHeader("Origin", $"https://127.0.0.1:{server.BoundPort}");
             await ws.ConnectAsync(new Uri($"wss://127.0.0.1:{server.BoundPort}/ws"), CancellationToken.None);
             string challengeJson = await ReadTextAsync(ws);
             using var chDoc = JsonDocument.Parse(challengeJson);
-            string nonce = chDoc.RootElement.GetProperty("nonce").GetString()!;
+            Assert.Equal("challenge", chDoc.RootElement.GetProperty("type").GetString());
 
-            string proof = QuadrumTlsIdentity.ComputePinProof("519283", nonce, "web");
-            await SendTextAsync(ws, JsonSerializer.Serialize(new { type = "auth", pinProof = proof }));
+            await SendTextAsync(ws, """{"type":"auth"}""");
+            Assert.Contains("asking", await ReadTextAsync(ws));
 
             string ackJson = await ReadTextAsync(ws);
             using var ackDoc = JsonDocument.Parse(ackJson);

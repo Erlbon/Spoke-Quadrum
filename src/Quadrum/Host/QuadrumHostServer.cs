@@ -22,8 +22,8 @@ namespace Quadrum.Host;
 public sealed class QuadrumHostServer : IDisposable
 {
     private static readonly TimeSpan TlsHandshakeTime = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan SignInTime = TimeSpan.FromMinutes(5); // a person compares the fingerprint and types the PIN
-    private const int MaxSignInFrameBytes = 4096;
+    private static readonly TimeSpan SignInTime = TimeSpan.FromMinutes(5); // a person compares the fingerprint and types the password
+    private const int MaxSignInFrameBytes = 64 * 1024; // a domain user can have a large ticket
     private const int VoiceTailMs = 500; // the player still has this much to play after the last packet
 
     private readonly X509Certificate2 _certificate;
@@ -37,7 +37,6 @@ public sealed class QuadrumHostServer : IDisposable
     private readonly Microphone _microphone = new();
     private long _lastVoiceMs = -VoiceTailMs;
 
-    private readonly PinAttemptLimiter _pinLimiter = new();
     private readonly SignInSlots _signInSlots = new();
     private Task? _acceptTask;
     private bool _disposed;
@@ -45,7 +44,7 @@ public sealed class QuadrumHostServer : IDisposable
     public int BoundPort { get; private set; }
     internal X509Certificate2 Certificate => _certificate;
     public string CertFingerprint => _fingerprint;
-    public HostAccess Access { get; }
+    public HostAccess Access { get; } = new();
     public Action? OnRequestSas { get => _input.OnRequestSas; set => _input.OnRequestSas = value; }
     public Action<string>? OnStatus { get; set; }
 
@@ -67,7 +66,6 @@ public sealed class QuadrumHostServer : IDisposable
     public QuadrumHostServer(
         IPAddress bindAddress,
         int port,
-        string? pin = null,
         string? configDir = null,
         string? hostName = null,
         Func<int, int, int, byte[], bool>? syntheticFrameGenerator = null)
@@ -75,7 +73,6 @@ public sealed class QuadrumHostServer : IDisposable
         _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
         _certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir, _hostName);
         _fingerprint = QuadrumTlsIdentity.Sha256Fingerprint(_certificate);
-        Access = new HostAccess(pin);
         _syntheticFrameGenerator = syntheticFrameGenerator;
         _listener = new TcpListener(bindAddress, port);
         _microphone.OnVoice = SendVoice;
@@ -170,42 +167,37 @@ public sealed class QuadrumHostServer : IDisposable
             }, signInCt).ConfigureAwait(false);
 
             signInCts.CancelAfter(SignInTime);
-            string nonce = QuadrumTlsIdentity.GenerateNonceHex();
             await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
             {
                 Type = "challenge",
                 HostName = _hostName,
-                Nonce = nonce,
+                Nonce = QuadrumTlsIdentity.GenerateNonceHex(), // a viewer up to 0.1.9.2 asks for a PIN: any will do, a person is asked
+                SignIn = true,
+                CanAsk = Access.Ask != null,
             }, signInCt).ConfigureAwait(false);
 
-            var authFrame = await QuadrumFraming.ReadFrameAsync(ssl, signInCt, MaxSignInFrameBytes).ConfigureAwait(false);
-            if (authFrame == null || authFrame.Value.Kind != QuadrumFrameKind.Control) return;
-            var auth = QuadrumFraming.DecodeControl(authFrame.Value.Payload);
-            if (auth == null || auth.Type != "auth") return;
+            async Task<ControlMessage?> ReadSignInAsync() =>
+                await QuadrumFraming.ReadFrameAsync(ssl, signInCt, MaxSignInFrameBytes).ConfigureAwait(false) is { Kind: QuadrumFrameKind.Control } frame
+                    ? QuadrumFraming.DecodeControl(frame.Payload)
+                    : null;
+            Task SendSignInAsync(ControlMessage message) => QuadrumFraming.WriteControlAsync(ssl, writeLock, message, signInCt);
 
-            bool? pinOk = _pinLimiter.Check(
-                remoteAddress,
-                DateTimeOffset.UtcNow,
-                () => QuadrumTlsIdentity.VerifyPinProof(Access.Pin, nonce, _fingerprint, auth.PinProof ?? ""));
-            if (pinOk == null)
+            if (await ReadSignInAsync().ConfigureAwait(false) is not { Type: "auth" } auth) return;
+
+            string? user = null;
+            string? error = Access.IsLockedOut(remoteAddress) ? "Too many failed attempts. Try again shortly." : null;
+            if (error == null && auth.Token != null)
             {
-                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
-                {
-                    Type = "auth_ack",
-                    Accepted = false,
-                    Reason = "Too many failed PIN attempts. Try again shortly.",
-                }, signInCt).ConfigureAwait(false);
-                return;
+                (user, error) = await WindowsSignIn.CheckAsync(ssl, auth.Token, _hostName, SendSignInAsync, ReadSignInAsync).ConfigureAwait(false);
+                if (error != null) Access.CountWrongPassword(remoteAddress);
             }
-
-            if (pinOk == false)
+            else if (error == null && Access.Ask == null)
             {
-                await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
-                {
-                    Type = "auth_ack",
-                    Accepted = false,
-                    Reason = "Incorrect access PIN.",
-                }, signInCt).ConfigureAwait(false);
+                error = $"Nobody is asked at {_hostName}. Sign in with a Windows user, with Quadrum 0.1.10 or later.";
+            }
+            if (error != null)
+            {
+                await SendSignInAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = error }).ConfigureAwait(false);
                 return;
             }
 
@@ -213,10 +205,11 @@ public sealed class QuadrumHostServer : IDisposable
             string visitorName = HostAccess.CleanName(auth.HostName);
             var access = await Access.AdmitAsync(
                 visitorName,
-                remoteAddress.ToString(),
-                tellToWait: () => auth.HostName == null
+                remoteAddress,
+                user,
+                tellToWait: request => auth.HostName == null
                     ? Task.CompletedTask // up to 0.1.9.2: it understands only an answer, and waits 10 seconds for it
-                    : QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "asking" }, ct),
+                    : QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "asking", Seconds = request.Seconds, GetsControl = request.GetsControl }, ct),
                 otherSideActs: nextFrame,
                 ct).ConfigureAwait(false);
             await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage

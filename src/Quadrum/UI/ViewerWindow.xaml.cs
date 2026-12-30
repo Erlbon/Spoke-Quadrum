@@ -53,6 +53,11 @@ public partial class ViewerWindow : Window
     private CancellationTokenSource? _quadrumCts;
     private bool _quadrumUserDisconnected;
     private string? _quadrumSessionPin;
+    private SignInChoice? _quadrumSignIn; // for connecting again; in memory only
+    private string? _quadrumUser;
+    private readonly DispatcherTimer _letInTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int _letInSeconds;
+    private bool _letInGivesControl;
     private uint _activeRemoteWindowId;
 
     public int ExitCode { get; private set; } = QuadrumExitCodes.NormalClose;
@@ -405,11 +410,23 @@ public partial class ViewerWindow : Window
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
             MessageDialog.Show(this, reason));
         _quadrumClient.AccessChanged += () => Dispatcher.BeginInvoke(ShowAccess);
-        _quadrumClient.WaitingToBeLetIn += () => Dispatcher.BeginInvoke(() =>
-            PlaceholderText.Text = ReconnectText.Text = $"Waiting for someone at {_options.DisplayTitle} to let you in…");
+        _quadrumUser = _options.Username;
+        _quadrumClient.AskSignIn = AskQuadrumSignIn;
+        _letInTimer.Tick += (_, _) =>
+        {
+            _letInSeconds = Math.Max(0, _letInSeconds - 1);
+            ShowLetInCountdown();
+        };
+        _quadrumClient.WaitingToBeLetIn += (seconds, givesControl) => Dispatcher.BeginInvoke(() =>
+        {
+            _letInSeconds = seconds;
+            _letInGivesControl = givesControl;
+            _letInTimer.Start();
+            ShowLetInCountdown();
+        });
         _quadrumClient.EndedByHost += reason =>
         {
-            _quadrumSessionPin = null; // it no longer works
+            _quadrumSignIn = null;
             ShowQuadrumFailed(reason);
         };
         _quadrumClient.VoiceChanged += () => Dispatcher.BeginInvoke(OnVoiceChanged);
@@ -426,6 +443,39 @@ public partial class ViewerWindow : Window
 
         _quadrumCts = new CancellationTokenSource();
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+    }
+
+    private SignInChoice? AskQuadrumSignIn(bool canAsk) => _quadrumSignIn ??= Dispatcher.Invoke(() =>
+    {
+        var dialog = new SignInDialog(_options.DisplayTitle, _quadrumUser, canAsk) { Owner = this };
+        if (dialog.ShowDialog() != true) return null;
+        _quadrumUser = dialog.Choice!.Account is { } account
+            ? account.Domain.Length > 0 ? $"{account.Domain}\\{account.UserName}" : account.UserName
+            : _quadrumUser;
+        return dialog.Choice;
+    });
+
+    private void ShowLetInCountdown()
+    {
+        string what = _letInGivesControl
+            ? $"{_options.DisplayTitle} is asked first. You get control in"
+            : $"Waiting for someone at {_options.DisplayTitle} to let you in";
+        PlaceholderText.Text = what;
+        CountdownText.Text = $"{_letInSeconds}";
+        CountdownText.Visibility = PlaceholderText.Visibility;
+        if (PlaceholderText.Visibility == Visibility.Visible) return;
+
+        // connecting again: the last picture covers the middle, so the strip shows it
+        ReconnectText.Text = $"{what}{(_letInGivesControl ? "" : ":")} {_letInSeconds} s";
+        ReconnectNowButton.Visibility = Visibility.Collapsed;
+        StopReconnectButton.Visibility = Visibility.Visible;
+        ShowReconnectBanner();
+    }
+
+    private void EndLetInCountdown()
+    {
+        _letInTimer.Stop();
+        CountdownText.Visibility = Visibility.Collapsed;
     }
 
     private void ShowAccess()
@@ -513,6 +563,7 @@ public partial class ViewerWindow : Window
             {
                 if (isReconnect && canRetry) return ReconnectResult.Retry;
                 _quadrumSessionPin = null; // it may be wrong, so ask again next time
+                _quadrumSignIn = null;
                 ShowQuadrumFailed(err ?? $"Could not connect to {_options.DisplayTitle}.");
                 return ReconnectResult.GiveUp;
             }
@@ -525,6 +576,7 @@ public partial class ViewerWindow : Window
 
             _ = Dispatcher.BeginInvoke(() =>
             {
+                PlaceholderText.Text = "Waiting for screen…";
                 StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
                 RemoteImage.Opacity = 1.0;
                 ReconnectStrip.Visibility = Visibility.Collapsed;
@@ -546,6 +598,10 @@ public partial class ViewerWindow : Window
             if (isReconnect) return ReconnectResult.Retry;
             ShowQuadrumFailed(ex.Message);
             return ReconnectResult.GiveUp;
+        }
+        finally
+        {
+            _ = Dispatcher.BeginInvoke(EndLetInCountdown);
         }
     }
 

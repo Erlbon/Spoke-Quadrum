@@ -11,7 +11,7 @@ namespace Quadrum.Tests;
 
 /// <summary>
 /// Full TLS 1.3 end-to-end integration test of QuadrumHostServer <-> QuadrumPeerClient:
-/// verifies PIN auth rejection, 2566A changed-certificate rejection, ListWindowsAsync, and live
+/// verifies a refusal, 2566A changed-certificate rejection, ListWindowsAsync, and live
 /// Media Foundation H.264 video streaming decoded through VideoDisplayRenderer.
 /// </summary>
 public sealed class LiveQuadrumLoopbackTests
@@ -107,7 +107,8 @@ public sealed class LiveQuadrumLoopbackTests
         var dir = Directory.CreateTempSubdirectory("quadrum-test-sas-");
         try
         {
-            using var server = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: "made-up", configDir: dir.FullName);
+            using var server = new QuadrumHostServer(IPAddress.Loopback, port: 0, configDir: dir.FullName);
+            server.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Control);
             server.Start();
             using var renderer = new VideoDisplayRenderer(dispatcher: null);
             using var client = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(dir.FullName, "client")), renderer);
@@ -126,7 +127,7 @@ public sealed class LiveQuadrumLoopbackTests
     }
 
     [Fact]
-    public async Task QuadrumHostAndClient_EnforcesTrustAndPinAndStreamsLiveH264OverTls13()
+    public async Task QuadrumHostAndClient_EnforcesTrustAndRefusalAndStreamsLiveH264OverTls13()
     {
         string hostDir = Path.Combine(Path.GetTempPath(), "quadrum-host-" + Guid.NewGuid().ToString("N"));
         string clientDir = Path.Combine(Path.GetTempPath(), "quadrum-client-" + Guid.NewGuid().ToString("N"));
@@ -136,10 +137,10 @@ public sealed class LiveQuadrumLoopbackTests
             using var server = new QuadrumHostServer(
                 IPAddress.Loopback,
                 port: 0,
-                pin: "842196",
                 configDir: hostDir,
                 hostName: "Lab-Box",
                 syntheticFrameGenerator: PaintSyntheticFrame);
+            server.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Refused);
             server.Start();
             Assert.True(server.BoundPort > 0);
 
@@ -161,7 +162,7 @@ public sealed class LiveQuadrumLoopbackTests
                         seenStatus = check.Status;
                         return false; // User declines changed certificate
                     },
-                    promptPin: () => "842196");
+                    promptPin: () => null);
 
                 Assert.False(ok);
                 Assert.False(canRetry);
@@ -169,7 +170,7 @@ public sealed class LiveQuadrumLoopbackTests
                 Assert.Contains("certificate", err ?? "", StringComparison.OrdinalIgnoreCase);
             }
 
-            // 2. Approve new cert, supply wrong PIN -> host rejects authentication
+            // 2. Approve new cert, and the person at the host refuses
             using (var renderer = new VideoDisplayRenderer(dispatcher: null))
             using (var client = new QuadrumPeerClient(trustStore, renderer))
             {
@@ -177,14 +178,15 @@ public sealed class LiveQuadrumLoopbackTests
                     "127.0.0.1",
                     server.BoundPort,
                     approveCertificate: _ => true,
-                    promptPin: () => "000000");
+                    promptPin: () => null);
 
                 Assert.False(ok);
                 Assert.False(canRetry);
-                Assert.Contains("PIN", err ?? "", StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("let you in", err ?? "", StringComparison.OrdinalIgnoreCase);
             }
 
-            // 3. Cert is now trusted (no callback needed), valid PIN succeeds, ListWindows & live H.264 stream decode cleanly
+            // 3. Cert is now trusted (no callback needed), the person lets them in, ListWindows & live H.264 stream decode cleanly
+            server.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Control);
             using var decodedThree = new ManualResetEventSlim(false);
             int decodedW = 0;
             int decodedH = 0;
@@ -207,7 +209,7 @@ public sealed class LiveQuadrumLoopbackTests
                     "127.0.0.1",
                     server.BoundPort,
                     approveCertificate: _ => { certCallbackCalled = true; return true; },
-                    promptPin: () => "842196");
+                    promptPin: () => null);
 
                 Assert.True(ok, err);
                 Assert.False(certCallbackCalled); // Already trusted!

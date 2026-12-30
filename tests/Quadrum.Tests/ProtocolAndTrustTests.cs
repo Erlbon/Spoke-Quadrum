@@ -8,7 +8,7 @@ namespace Quadrum.Tests;
 public sealed class ProtocolAndTrustTests
 {
     [Fact]
-    public void QuadrumTlsIdentity_PersistsCertificateAndBindsPinProofToCert()
+    public void QuadrumTlsIdentity_PersistsCertificate()
     {
         string dir = Path.Combine(Path.GetTempPath(), "quadrum-test-id-" + Guid.NewGuid().ToString("N"));
         try
@@ -21,14 +21,6 @@ public sealed class ProtocolAndTrustTests
             using var cert2 = QuadrumTlsIdentity.LoadOrCreateHostCertificate(dir, "TestHost");
             string fp2 = QuadrumTlsIdentity.Sha256Fingerprint(cert2);
             Assert.Equal(fp1, fp2);
-
-            string nonce = QuadrumTlsIdentity.GenerateNonceHex();
-            string proof = QuadrumTlsIdentity.ComputePinProof("123456", nonce, fp1);
-
-            Assert.True(QuadrumTlsIdentity.VerifyPinProof("123456", nonce, fp1, proof));
-            Assert.False(QuadrumTlsIdentity.VerifyPinProof("000000", nonce, fp1, proof));
-            Assert.False(QuadrumTlsIdentity.VerifyPinProof("123456", "wrong-nonce", fp1, proof));
-            Assert.False(QuadrumTlsIdentity.VerifyPinProof("123456", nonce, "AA:BB:CC", proof));
         }
         finally
         {

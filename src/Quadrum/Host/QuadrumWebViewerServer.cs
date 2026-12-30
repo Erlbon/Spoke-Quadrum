@@ -42,7 +42,6 @@ public sealed class QuadrumWebViewerServer : IDisposable
     private readonly Func<int, int, int, byte[], bool>? _syntheticFrameGenerator;
     private readonly CancellationTokenSource _cts = new();
 
-    private readonly PinAttemptLimiter _pinLimiter = new();
     private readonly SignInSlots _signInSlots = new();
     private Task? _acceptTask;
     private bool _disposed;
@@ -201,33 +200,23 @@ public sealed class QuadrumWebViewerServer : IDisposable
             finally { writeLock.Release(); }
         }
 
-        string nonce = QuadrumTlsIdentity.GenerateNonceHex();
-        await SendJsonAsync(new ControlMessage { Type = "challenge", HostName = _hostName, Nonce = nonce }, signInCt).ConfigureAwait(false);
+        await SendJsonAsync(new ControlMessage { Type = "challenge", HostName = _hostName }, signInCt).ConfigureAwait(false);
 
         var authMsg = await ReadControlMessageAsync(ws, signInCt).ConfigureAwait(false);
         if (authMsg == null || authMsg.Type != "auth") return;
 
-        bool? pinOk = _pinLimiter.Check(
-            remoteAddress,
-            DateTimeOffset.UtcNow,
-            () => QuadrumTlsIdentity.VerifyPinProof(_access.Pin, nonce, "web", authMsg.PinProof ?? ""));
-        if (pinOk == null)
+        if (_access.IsLockedOut(remoteAddress))
         {
-            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed PIN attempts." }, signInCt).ConfigureAwait(false);
-            return;
-        }
-
-        if (pinOk == false)
-        {
-            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Incorrect access PIN." }, signInCt).ConfigureAwait(false);
+            await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed attempts. Try again shortly." }, signInCt).ConfigureAwait(false);
             return;
         }
 
         var nextMessage = ReadControlMessageAsync(ws, ct);
         var access = await _access.AdmitAsync(
             VisitorName,
-            remoteAddress.ToString(),
-            tellToWait: () => SendJsonAsync(new ControlMessage { Type = "asking", HostName = _hostName }, ct),
+            remoteAddress,
+            user: null, // a page cannot use Windows' sign-in
+            tellToWait: request => SendJsonAsync(new ControlMessage { Type = "asking", HostName = _hostName, Seconds = request.Seconds }, ct),
             otherSideActs: nextMessage,
             ct).ConfigureAwait(false);
         await SendJsonAsync(new ControlMessage

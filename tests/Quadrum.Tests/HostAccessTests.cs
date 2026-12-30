@@ -21,7 +21,6 @@ namespace Quadrum.Tests;
 /// <summary>Who gets in, what they may do, and how it ends for one of them (cards 4446B, 4447A, 4448B).</summary>
 public sealed class HostAccessTests : IDisposable
 {
-    private const string Pin = "made-up-pin";
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("quadrum-test-access-");
     private readonly VideoDisplayRenderer _renderer = new(dispatcher: null);
 
@@ -33,16 +32,16 @@ public sealed class HostAccessTests : IDisposable
 
     private QuadrumHostServer StartHost(VisitorAccess answer, Action? onCtrlAltDel = null)
     {
-        var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: Pin, configDir: _dir.FullName) { OnRequestSas = onCtrlAltDel };
-        host.Access.Ask = (_, _, _) => Task.FromResult(answer);
+        var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, configDir: _dir.FullName) { OnRequestSas = onCtrlAltDel };
+        host.Access.Ask = (_, _) => Task.FromResult(answer);
         host.Start();
         return host;
     }
 
     private QuadrumPeerClient NewViewer() => new(new TrustedHostStore(Path.Combine(_dir.FullName, "viewer")), _renderer);
 
-    private static Task<(bool Ok, string? Error, bool CanRetry)> ConnectAsync(QuadrumPeerClient viewer, QuadrumHostServer host, string pin = Pin) =>
-        viewer.ConnectAsync("127.0.0.1", host.BoundPort, _ => true, () => pin);
+    private static Task<(bool Ok, string? Error, bool CanRetry)> ConnectAsync(QuadrumPeerClient viewer, QuadrumHostServer host) =>
+        viewer.ConnectAsync("127.0.0.1", host.BoundPort, _ => true, () => throw new InvalidOperationException("asked for a PIN"));
 
     [Fact]
     public async Task The_answer_decides_who_gets_in_and_whether_they_only_look()
@@ -52,7 +51,7 @@ public sealed class HostAccessTests : IDisposable
             using var host = StartHost(answer);
             using var viewer = NewViewer();
             bool waited = false;
-            viewer.WaitingToBeLetIn += () => waited = true;
+            viewer.WaitingToBeLetIn += (seconds, givesControl) => waited = seconds == 30 && !givesControl;
 
             var (ok, error, canRetry) = await ConnectAsync(viewer, host);
 
@@ -64,19 +63,69 @@ public sealed class HostAccessTests : IDisposable
         }
     }
 
+    /// <summary>The Windows user who runs the tests signs in to this PC, so no password is needed here.</summary>
+    [Fact]
+    public async Task The_Windows_user_of_the_PC_gets_control_in_5_seconds_and_a_wrong_password_gets_nothing()
+    {
+        using var host = StartHost(VisitorAccess.Refused);
+        VisitorRequest? asked = null;
+        host.Access.Ask = (request, _) =>
+        {
+            asked = request;
+            return Task.FromResult(VisitorAccess.Control);
+        };
+        using var viewer = NewViewer();
+        var shown = (Seconds: 0, GivesControl: false);
+        viewer.WaitingToBeLetIn += (seconds, givesControl) => shown = (seconds, givesControl);
+        viewer.AskSignIn = _ => new SignInChoice(CredentialCache.DefaultNetworkCredentials);
+
+        var (ok, error, _) = await ConnectAsync(viewer, host);
+        Assert.True(ok, error);
+        Assert.Equal((5, true), shown);
+        Assert.Equal(Environment.UserName, asked!.User, ignoreCase: true);
+        Assert.True(asked.GetsControl);
+
+        asked = null;
+        viewer.AskSignIn = _ => new SignInChoice(new NetworkCredential("quadrum-no-such-user", "made-up", Environment.MachineName));
+        for (int i = 0; i < 5; i++) Assert.Contains("not right", (await ConnectAsync(viewer, host)).Error);
+        Assert.Contains("Too many", (await ConnectAsync(viewer, host)).Error);
+        Assert.Null(asked);
+    }
+
+    [Fact]
+    public async Task The_service_asks_nobody_and_lets_in_only_who_signs_in()
+    {
+        using var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, configDir: _dir.FullName);
+        host.Start();
+        using var viewer = NewViewer();
+        bool? canAsk = null;
+        viewer.AskSignIn = can =>
+        {
+            canAsk = can;
+            return new SignInChoice(Account: null);
+        };
+        Assert.False((await ConnectAsync(viewer, host)).Ok);
+        Assert.False(canAsk);
+
+        viewer.AskSignIn = _ => new SignInChoice(CredentialCache.DefaultNetworkCredentials);
+        var (ok, error, _) = await ConnectAsync(viewer, host);
+        Assert.True(ok, error);
+        Assert.False(viewer.ViewOnly);
+    }
+
     [Fact]
     public async Task The_question_goes_away_when_the_other_side_leaves()
     {
         using var host = StartHost(VisitorAccess.Refused);
         var withdrawn = new TaskCompletionSource();
-        host.Access.Ask = async (_, _, ct) =>
+        host.Access.Ask = async (_, ct) =>
         {
-            using var _ = ct.Register(withdrawn.SetResult);
+            using var gone = ct.Register(withdrawn.SetResult);
             await withdrawn.Task;
             return VisitorAccess.Refused;
         };
         using var viewer = NewViewer();
-        viewer.WaitingToBeLetIn += viewer.Dispose;
+        viewer.WaitingToBeLetIn += (_, _) => viewer.Dispose();
         await Assert.ThrowsAnyAsync<Exception>(() => ConnectAsync(viewer, host));
         await withdrawn.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
@@ -102,8 +151,8 @@ public sealed class HostAccessTests : IDisposable
             Assert.Equal("pong", (await ReadAsync()).Type); // answered in order, so the host has handled the shortcut
         }
 
-        string proof = QuadrumTlsIdentity.ComputePinProof(Pin, (await ReadAsync()).Nonce!, host.CertFingerprint);
-        await SendAsync(new ControlMessage { Type = "auth", PinProof = proof }); // no name: Quadrum up to 0.1.9.2
+        Assert.NotNull((await ReadAsync()).Nonce); // Quadrum up to 0.1.9.2 needs it
+        await SendAsync(new ControlMessage { Type = "auth", PinProof = "00" }); // and sends no name
         Assert.True((await ReadAsync()) is { Type: "auth_ack", Accepted: true, ViewOnly: true });
         await PressCtrlAltDelAsync();
         var visitor = Assert.Single(host.Access.Visitors);
@@ -122,7 +171,7 @@ public sealed class HostAccessTests : IDisposable
     }
 
     [Fact]
-    public async Task Disconnect_ends_it_for_one_person_who_then_needs_a_new_PIN()
+    public async Task Disconnect_ends_it_for_one_person_who_then_has_to_be_let_in_again()
     {
         using var host = StartHost(VisitorAccess.Control);
         using var first = NewViewer();
@@ -138,7 +187,7 @@ public sealed class HostAccessTests : IDisposable
 
         host.Access.Disconnect(firstVisitor);
 
-        Assert.Contains("new PIN", await ended.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("let you in again", await ended.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.False(first.ViewOnly); // the strip no longer says so
         Assert.DoesNotContain(firstVisitor, host.Access.Visitors);
         bool secondStillIn = false;
@@ -146,15 +195,22 @@ public sealed class HostAccessTests : IDisposable
         host.Access.SetControl(Assert.Single(host.Access.Visitors), false);
         Assert.True(SpinWait.SpinUntil(() => secondStillIn, 5000));
 
-        Assert.Equal("Incorrect access PIN.", (await ConnectAsync(first, host)).Error);
-        Assert.True((await ConnectAsync(first, host, host.Access.Pin)).Ok);
+        VisitorRequest? asked = null;
+        host.Access.Ask = (request, _) =>
+        {
+            asked = request;
+            return Task.FromResult(VisitorAccess.Refused);
+        };
+        first.AskSignIn = _ => new SignInChoice(CredentialCache.DefaultNetworkCredentials);
+        Assert.False((await ConnectAsync(first, host)).Ok);
+        Assert.True(asked is { User: not null, GetsControl: false }); // the right password alone is not enough now
     }
 
     [Fact]
     public async Task A_browser_is_asked_about_and_can_only_look_too()
     {
         using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
-        var access = new HostAccess(Pin) { Ask = (_, _, _) => Task.FromResult(VisitorAccess.Look) };
+        var access = new HostAccess { Ask = (_, _) => Task.FromResult(VisitorAccess.Look) };
         using var server = new QuadrumWebViewerServer(IPAddress.Loopback, port: 0, certificate, access);
         server.Start();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -169,7 +225,8 @@ public sealed class HostAccessTests : IDisposable
         }
         Task SendAsync(object message) => ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message), WebSocketMessageType.Text, true, cts.Token);
 
-        await SendAsync(new { type = "auth", pinProof = QuadrumTlsIdentity.ComputePinProof(Pin, (await ReadAsync()).Nonce!, "web") });
+        await ReadAsync();
+        await SendAsync(new { type = "auth" });
         Assert.Equal("asking", (await ReadAsync()).Type);
         Assert.True((await ReadAsync()) is { Type: "auth_ack", Accepted: true, ViewOnly: true });
         await SendAsync(new { type = "shortcut", shortcut = "CtrlAltDel" }); // someone with control would get "shortcut_refused"
@@ -193,16 +250,25 @@ public sealed class HostAccessTests : IDisposable
             return !press.Handled;
         }
 
-        var closed = new LetInWindow("LAPTOP-7", "192.0.2.7");
+        var signedIn = new VisitorRequest("LAPTOP-7", "192.0.2.7", "someone", GetsControl: true);
+        var closed = new LetInWindow(signedIn);
         Assert.False(Reaches(closed, HostInputInjector.RemoteInputMark));
         Assert.True(Reaches(closed, 0));
         closed.Close();
         Assert.Equal(VisitorAccess.Refused, closed.Answer.Result);
 
-        var answered = new LetInWindow("LAPTOP-7", "192.0.2.7");
+        var answered = new LetInWindow(signedIn);
         var buttons = ((StackPanel)answered.Content).Children.OfType<StackPanel>().Single().Children.OfType<Button>();
         buttons.Single(b => (string)b.Content == "Let them look").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Assert.Equal(VisitorAccess.Look, answered.Answer.Result);
+
+        foreach (bool getsControl in new[] { true, false })
+        {
+            var request = signedIn with { GetsControl = getsControl };
+            var unanswered = new LetInWindow(request);
+            for (int i = 0; i < request.Seconds; i++) unanswered.OneSecondPassed();
+            Assert.Equal(getsControl ? VisitorAccess.Control : VisitorAccess.Refused, unanswered.Answer.Result);
+        }
     });
 
     [DllImport("user32.dll")]
