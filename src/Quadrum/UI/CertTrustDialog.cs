@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Quadrum.Core.Protocol;
+using Roda.Common;
 
 namespace Quadrum.UI;
 
@@ -33,7 +34,7 @@ public sealed class CertTrustDialog : Window
 
         if (changed)
         {
-            var warnBanner = new CutBorder
+            var warnBanner = new DecoBorder
             {
                 CornerRadius = new CornerRadius(6),
                 Background = new SolidColorBrush(Color.FromRgb(166, 40, 40)),

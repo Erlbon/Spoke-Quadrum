@@ -5,6 +5,8 @@ Back to the [README](../README.md).
 ## Build
 
 ```powershell
+git submodule update --init   # Roda-Look, the box Roda and its Spokes share
+
 # 1. Compile quadrum_media.dll (x64, needs MSVC Build Tools or LLVM-MinGW)
 .\native\build-native.ps1
 
