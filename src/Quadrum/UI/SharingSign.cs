@@ -7,6 +7,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using Quadrum.Host;
+using Roda.Common;
 
 namespace Quadrum.UI;
 
@@ -43,7 +44,7 @@ public sealed class SharingSign : Window
         AutomationProperties.SetName(stop, "Stop sharing");
         stop.Click += (_, _) => stopSharing();
 
-        var frame = new CutBorder
+        var frame = new DecoBorder
         {
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
