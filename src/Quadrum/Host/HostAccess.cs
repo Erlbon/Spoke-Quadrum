@@ -23,6 +23,11 @@ public sealed class HostVisitor(string name, string address, bool canControl, Fu
     public DateTime Since { get; } = DateTime.Now;
     public bool CanControl { get; private set; } = canControl;
 
+    /// <summary>Null when the other side does not share its clipboard. Someone who may only look gets nothing of it.</summary>
+    internal ClipboardLane? Clipboard { get; init; }
+
+    internal void TellClipboard(bool shared) => _ = send(new ControlMessage { Type = "clipboard", Clipboard = shared });
+
     /// <summary>Runs <paramref name="pass"/> only for someone who may control this PC.</summary>
     internal void PassInput(Action pass)
     {

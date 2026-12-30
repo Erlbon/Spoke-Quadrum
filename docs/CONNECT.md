@@ -131,7 +131,7 @@ There is no option for a password on the command line. Other programs on your PC
 
 ## What the other computer gets from yours
 
-This is for RDP sessions. These are the settings if you change nothing:
+This is for RDP sessions, and the clipboard also for [Quadrum and VNC sessions](#the-clipboard-in-quadrum-and-vnc-sessions). These are the settings if you change nothing:
 
 | Part of your PC | Shared? | What the other computer can do with it |
 |---|---|---|
@@ -154,7 +154,29 @@ You change these settings in Roda, for each computer. The command line has no op
 file that Roda writes.
 
 VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session sends your microphone only
-while you [talk](#talk-while-you-help). A Quadrum session does not share the clipboard.
+while you [talk](#talk-while-you-help).
+
+### The clipboard in Quadrum and VNC sessions
+
+What you copy on one computer can be pasted on the other. There is nothing to press.
+
+| Session | At the start | What goes over |
+|---|---|---|
+| Quadrum | On | Text without its formatting, and pictures. No files |
+| VNC | Off | Text only. Letters that Western European languages do not have, and signs such as €, become a question mark |
+
+- When you connect, what is on your clipboard replaces what is on the clipboard there. After that, the last copy counts.
+- In a Quadrum session both computers must share it. The person there can switch it off at any time, and you get nothing of it
+  while you can only look.
+- Both need a Quadrum that knows this. With version 0.1.9.2 or older on one side, the clipboard is not shared.
+- Text or a picture of more than 64 MB is not sent.
+- A password manager can mark what it copies, so that it stays out of the clipboard history of Windows. Quadrum keeps that mark.
+
+> [!WARNING]
+> VNC is not encrypted. Someone on the network between the two computers can then read what you copy. Share the clipboard only on
+> a network that you trust, or through a VPN. That is why it is off.
+
+You switch it on or off in Roda, for each computer. In the session file these are `devices.clipboard` and `devices.vncClipboard`.
 
 ## All the options
 

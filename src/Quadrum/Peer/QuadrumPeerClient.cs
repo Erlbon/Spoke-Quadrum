@@ -26,6 +26,7 @@ public sealed class QuadrumPeerClient : IDisposable
     private readonly Microphone _microphone = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly HashSet<ushort> _heldKeys = [];
+    private readonly ClipboardLane _clipboard; // for all connections, so that connecting again does not send the same again
 
     private TcpClient? _tcp;
     private SslStream? _ssl;
@@ -49,6 +50,15 @@ public sealed class QuadrumPeerClient : IDisposable
     public bool ViewOnly { get; private set; }
     public event Action? AccessChanged;
 
+    /// <summary>This PC lets the session use its clipboard.</summary>
+    public bool SharesClipboard { get; init; }
+
+    /// <summary>Both PCs share it, and this viewer has control.</summary>
+    public bool ClipboardOpen { get; private set; }
+    public event Action? ClipboardOpened;
+    public event Action<ClipboardContent>? ClipboardReceived;
+    private bool _hostSharesClipboard;
+
     /// <summary>The person at the other PC is asked now, for so many seconds. True: this viewer gets control when nobody answers.</summary>
     public event Action<int, bool>? WaitingToBeLetIn;
 
@@ -70,6 +80,9 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         _trustStore = trustStore;
         _renderer = renderer;
+        _clipboard = new ClipboardLane(piece => _ssl is { } ssl && _cts is { } cts
+            ? QuadrumFraming.WriteFrameAsync(ssl, _writeLock, QuadrumFrameKind.Clipboard, piece, cts.Token)
+            : Task.FromCanceled(new CancellationToken(canceled: true)));
         _microphone.OnVoice = SendVoice;
         _microphone.OnFailed = () =>
         {
@@ -195,6 +208,7 @@ public sealed class QuadrumPeerClient : IDisposable
                 PinProof = proof,
                 Token = token,
                 Voice = true,
+                Clipboard = SharesClipboard,
                 HostName = Environment.MachineName,
             }, step).ConfigureAwait(false);
 
@@ -232,6 +246,7 @@ public sealed class QuadrumPeerClient : IDisposable
             RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
             SetVoiceState(canTalk: ack.Voice, otherTalks: false);
             SetViewOnly(ack.ViewOnly);
+            SetHostSharesClipboard(ack.Clipboard);
             _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
             return (true, null, true);
         }
@@ -307,6 +322,26 @@ public sealed class QuadrumPeerClient : IDisposable
         if (ViewOnly == viewOnly) return;
         ViewOnly = viewOnly;
         AccessChanged?.Invoke();
+        UpdateClipboard();
+    }
+
+    private void SetHostSharesClipboard(bool shares)
+    {
+        _hostSharesClipboard = shares;
+        UpdateClipboard();
+    }
+
+    private void UpdateClipboard()
+    {
+        bool open = SharesClipboard && _hostSharesClipboard && !ViewOnly;
+        if (ClipboardOpen == open) return;
+        ClipboardOpen = open;
+        if (open) ClipboardOpened?.Invoke();
+    }
+
+    public void SendClipboard(ClipboardContent content)
+    {
+        if (ClipboardOpen) _ = _clipboard.SendAsync(content);
     }
 
     /// <summary>Sends a mouse event at a pixel of the received picture, which can be smaller than the host's screen.</summary>
@@ -390,6 +425,9 @@ public sealed class QuadrumPeerClient : IDisposable
                     case QuadrumFrameKind.Voice when OtherTalks:
                         _voicePlayer.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
                         break;
+                    case QuadrumFrameKind.Clipboard when ClipboardOpen:
+                        if (_clipboard.Receive(frame.Value.Payload) is { } copied) ClipboardReceived?.Invoke(copied);
+                        break;
                     case QuadrumFrameKind.Control:
                         var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
                         if (msg?.Type == "window_list")
@@ -398,6 +436,8 @@ public sealed class QuadrumPeerClient : IDisposable
                             SetVoiceState(canTalk: true, msg.Talking);
                         else if (msg?.Type == "access")
                             SetViewOnly(msg.ViewOnly);
+                        else if (msg?.Type == "clipboard")
+                            SetHostSharesClipboard(msg.Clipboard);
                         else if (msg?.Type == "ended")
                         {
                             if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
@@ -433,6 +473,7 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         _microphone.Set(false);
         SetVoiceState(canTalk: false, otherTalks: false);
+        SetHostSharesClipboard(false);
         SetViewOnly(false);
     }
 

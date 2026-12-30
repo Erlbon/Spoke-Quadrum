@@ -36,9 +36,11 @@ public sealed class VncSessionDriver : IDisposable
     private bool _passwordUsed;
     private bool _passwordFailed;
     private bool _promptCancelled;
+    private volatile string? _clipboard; // what both sides have
 
     public event Action<string>? Connected;
     public event Action<string, bool>? Reconnecting; // (bannerText, canStop)
+    public event Action<string>? ClipboardReceived;
     public event Action<string, int>? Ended;         // (message, exitCode)
 
     public VncSessionDriver(
@@ -52,7 +54,7 @@ public sealed class VncSessionDriver : IDisposable
         _dispatcher = dispatcher;
         _promptPassword = promptPassword;
         _client = new VncClient(NullLoggerFactory.Instance, new VncImplementation(
-            context => DefaultImplementation.GetDefaultMessageTypes(context).Append(new QemuKeyEventMessageType()),
+            context => DefaultImplementation.GetDefaultMessageTypes(context).Append(new QemuKeyEventMessageType()).Append(new ClientCutTextMessageType()),
             context => DefaultImplementation.GetDefaultEncodingTypes(context).Append(_qemuKeys = new QemuKeyEventEncodingType())));
     }
 
@@ -127,6 +129,26 @@ public sealed class VncSessionDriver : IDisposable
         for (int i = keys.Length - 1; i >= 0; i--) SendKey(keys[i], 0, false);
     }
 
+    /// <summary>Only while the user shares the clipboard with this computer (card 4441B).</summary>
+    public bool ClipboardOpen => _options.Devices.VncClipboard && _connection?.ConnectionState == ConnectionState.Connected;
+
+    public void SendClipboard(string text)
+    {
+        var message = new ClientCutTextMessage(text);
+        if (!ClipboardOpen || message.Text == _clipboard) return;
+        _clipboard = message.Text;
+        try { _connection?.EnqueueMessage(message); }
+        catch { _clipboard = null; }
+    }
+
+    private void OnServerClipboard(string text)
+    {
+        string own = new ClientCutTextMessage(text).Text;
+        if (own == _clipboard) return; // some servers send back what they got
+        _clipboard = own;
+        ClipboardReceived?.Invoke(own.ReplaceLineEndings());
+    }
+
     private async Task RunConnectLoopAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested && !_disposed && !_userClosed)
@@ -146,6 +168,7 @@ public sealed class VncSessionDriver : IDisposable
                     MaxReconnectAttempts = 0,
                     AllowSharedConnection = true,
                     InitialRenderTarget = _renderTarget,
+                    InitialOutputHandler = _options.Devices.VncClipboard ? new ServerOutput(OnServerClipboard) : null,
                     AuthenticationHandler = new PromptAuthHandler(GetPassword),
                 };
 

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -42,6 +43,7 @@ public partial class ViewerWindow : Window
     private VncRenderTarget? _vncTarget;
     private VncSessionDriver? _vncDriver;
     private VncKeyboard? _vncKeyboard;
+    private WindowsClipboard? _clipboard;
     private RdpSessionHost? _rdpHost;
     private readonly ReconnectPolicy _rdpReconnect = new();
     private readonly DispatcherTimer _rdpRetryTimer;
@@ -406,7 +408,13 @@ public partial class ViewerWindow : Window
         };
 
         var trustStore = new TrustedHostStore(_options.ResolveConfigDir());
-        _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
+        var client = _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer) { SharesClipboard = _options.Devices.Clipboard };
+        if (client.SharesClipboard)
+        {
+            _clipboard = new WindowsClipboard(() => client.ClipboardOpen, client.SendClipboard);
+            client.ClipboardOpened += _clipboard.ReadNow;
+            client.ClipboardReceived += _clipboard.Put;
+        }
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
             MessageDialog.Show(this, reason));
         _quadrumClient.AccessChanged += () => Dispatcher.BeginInvoke(ShowAccess);
@@ -677,6 +685,16 @@ public partial class ViewerWindow : Window
         };
 
         _vncDriver = new VncSessionDriver(_options, _vncTarget, Dispatcher, PromptVncPassword);
+        if (_options.Devices.VncClipboard)
+        {
+            var driver = _vncDriver;
+            _clipboard = new WindowsClipboard(() => driver.ClipboardOpen, content =>
+            {
+                if (content.Kind == ClipboardContent.Text) driver.SendClipboard(Encoding.UTF8.GetString(content.Data));
+            });
+            driver.Connected += _ => _clipboard.ReadNow();
+            driver.ClipboardReceived += text => _clipboard.Put(new ClipboardContent(ClipboardContent.Text, Encoding.UTF8.GetBytes(text), Secret: false));
+        }
         _vncKeyboard = new VncKeyboard(_vncDriver.SendKey, () => _vncDriver.SendsKeyPositions);
         _vncDriver.Connected += name => Dispatcher.BeginInvoke(() =>
         {
@@ -1524,6 +1542,7 @@ public partial class ViewerWindow : Window
         _talkHintTimer.Stop();
         _rdpRetryTimer.Stop();
         _keyboardHook.Dispose();
+        _clipboard?.Dispose();
         _quadrumUserDisconnected = true;
         _quadrumCts?.Cancel();
         _quadrumClient?.Dispose();

@@ -20,6 +20,7 @@ namespace Quadrum.UI;
 public sealed class HostStatusWindow : Window
 {
     private readonly QuadrumHostServer _server;
+    private readonly WindowsClipboard _clipboard;
     private readonly TextBlock _statusText;
     private readonly StackPanel _visitorRows = new();
     private readonly SharingSign _sign;
@@ -46,7 +47,9 @@ public sealed class HostStatusWindow : Window
             : SessionLaunchOptions.DefaultPortFor(SessionProtocol.Quadrum);
         _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
-        _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir()) { OffersVoice = true };
+        _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir()) { OffersVoice = true, SharesClipboard = true };
+        _clipboard = new WindowsClipboard(() => _server.SomeoneTakesClipboard, _server.SendClipboard);
+        _server.OnClipboard = _clipboard.Put;
         _statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
         _talkText = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
@@ -73,6 +76,7 @@ public sealed class HostStatusWindow : Window
         }
         catch
         {
+            _clipboard.Dispose();
             _server.Dispose();
             throw;
         }
@@ -103,6 +107,18 @@ public sealed class HostStatusWindow : Window
         AddReadOnlyField(root, "Address (LAN / Tailscale)", addresses, mono: true);
         AddReadOnlyField(root, "User name", WindowsIdentity.GetCurrent().Name, mono: true);
         AddReadOnlyField(root, "TLS SHA-256 fingerprint", _server.CertFingerprint, mono: true);
+
+        var shareClipboard = new CheckBox
+        {
+            Content = "Share the clipboard with those who control this PC",
+            IsChecked = true,
+            ToolTip = "What you copy on one PC can be pasted on the other: text and pictures.",
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        AutomationProperties.SetName(shareClipboard, "Share the clipboard");
+        LocalPerson.Only(shareClipboard);
+        shareClipboard.Click += (_, _) => _server.SharesClipboard = shareClipboard.IsChecked == true;
+        root.Children.Add(shareClipboard);
 
         // Opt-in LAN browser viewer (cards 2578A, 2912A: off by default unless --web-port is set or ticked)
         _webToggle = new CheckBox
@@ -182,6 +198,7 @@ public sealed class HostStatusWindow : Window
         Closed += (_, _) =>
         {
             _webServer?.Dispose();
+            _clipboard.Dispose();
             _server.Dispose();
             _sign.EndSharing();
         };
