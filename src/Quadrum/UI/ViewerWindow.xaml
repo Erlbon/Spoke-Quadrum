@@ -331,7 +331,7 @@
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
                     <TextBlock x:Name="PlaceholderText"
                                Text="Connecting…"
-                               Foreground="#9AA4B5"
+                               Foreground="#ABB5C5"
                                FontSize="13"
                                HorizontalAlignment="Center" />
                     <TextBlock x:Name="CountdownText"
