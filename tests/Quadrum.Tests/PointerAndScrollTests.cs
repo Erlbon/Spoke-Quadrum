@@ -184,27 +184,8 @@ public class PointerAndScrollTests
         var pointer = (Image)window.FindName("OthersPointer");
         Assert.Equal((Visibility.Visible, 1000d, 500d), (pointer.Visibility, Canvas.GetLeft(pointer), Canvas.GetTop(pointer)));
 
-        if (Environment.GetEnvironmentVariable("LOOK_OUT") is { } look) Picture(window, content, picture, scroller, Layout, look);
         window.Close();
     });
-
-    private static void Picture(ViewerWindow window, FrameworkElement content, Image picture, ScrollViewer scroller, Action layout, string look)
-    {
-        picture.Source = new BitmapImage(new Uri(look + "/desktop.png"));
-        ((UIElement)window.FindName("PlaceholderText")).Visibility = Visibility.Collapsed;
-        scroller.ScrollToHorizontalOffset(150);
-        scroller.ScrollToVerticalOffset(80);
-        var arrow = WindowsPointer.Picture(LoadCursorW(IntPtr.Zero, 32512))!.Value;
-        window.ShowPointer(new ControlMessage { Type = "pointer", OthersMove = true, X = 620, Y = 330, Width = 1600, Height = 900, Shape = Convert.ToBase64String(arrow.Png), HotX = arrow.HotX, HotY = arrow.HotY });
-        layout();
-        var shot = new RenderTargetBitmap(1600, 1200, 192, 192, PixelFormats.Pbgra32);
-        shot.Render(content);
-        var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(shot) } };
-        using var file = File.Create(look + "/scroll.png");
-        png.Save(file);
-        foreach (int id in new[] { 32512, 32513, 32649, 32644, 32514 })
-            File.WriteAllBytes($"{look}/pointer-{id}.png", WindowsPointer.Picture(LoadCursorW(IntPtr.Zero, id))!.Value.Png);
-    }
 
     [DllImport("user32.dll")]
     private static extern IntPtr LoadCursorW(IntPtr module, IntPtr name);

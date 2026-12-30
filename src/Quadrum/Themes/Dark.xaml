@@ -23,7 +23,7 @@
   <SolidColorBrush x:Key="QuadrumSurface" Color="#171C27" />
   <SolidColorBrush x:Key="QuadrumStripBg" Color="#1A202D" />
   <SolidColorBrush x:Key="QuadrumText" Color="#E6E9EF" />
-  <SolidColorBrush x:Key="QuadrumSubtext" Color="#9AA4B5" />
+  <SolidColorBrush x:Key="QuadrumSubtext" Color="#ABB5C5" />
   <SolidColorBrush x:Key="QuadrumAccent" Color="#E8A33D" />
   <SolidColorBrush x:Key="QuadrumBadgeBg" Color="#28E8A33D" />
   <SolidColorBrush x:Key="QuadrumDoubleLine" Color="#313B4F" />
