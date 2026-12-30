@@ -55,6 +55,11 @@ public sealed class ControlMessage
     public int Button { get; set; }          // 0=left, 1=right, 2=middle, 3=back, 4=forward
     public int WheelDelta { get; set; }
 
+    public bool OthersMove { get; set; }     // "pointer": X and Y are where somebody else moved the pointer
+    public string? Shape { get; set; }       // "pointer": the new shape as PNG in base64; empty: the ordinary arrow
+    public int HotX { get; set; }
+    public int HotY { get; set; }
+
     public ushort VirtualKey { get; set; }
     public bool IsDown { get; set; }
     public string? Text { get; set; }

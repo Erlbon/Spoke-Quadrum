@@ -13,7 +13,7 @@ A person who signs in with your Windows user, or whom you let in, can:
 - read the titles of all your open windows and the names of their programs;
 - use your mouse and keyboard, and type text, unless you let them only look;
 - hear the sound of your PC (not in a browser);
-- read what you copy, and put text and pictures on your clipboard, unless you let them only look (not in a browser);
+- read what you copy, files too, and put text, pictures and files on your clipboard, unless you let them only look (not in a browser);
 - talk to you, and hear you while your microphone is on (not in a browser);
 - change the size of your windows, unless you let them only look.
 
@@ -83,16 +83,17 @@ they see a message that says this.
 
 ### Share the clipboard
 
-What you copy on one PC can be pasted on the other: text and pictures. When someone connects, what they copied last replaces
+What you copy on one PC can be pasted on the other: text, pictures and files. When someone connects, what they copied last replaces
 what is on your clipboard. What you copied before that is not sent to them.
 
 To stop it, take the tick off **Share the clipboard with those who control this PC**. Only you can do that, not the person who
 controls your PC through Quadrum. If more than one person controls your PC, they all share the one clipboard.
 
 > [!WARNING]
-> While someone controls your PC, they can read a password that you copy. Take the tick off first.
+> While someone controls your PC, they can read a password that you copy, and get the files that you copy. Take the tick off first.
 
 The [service](#share-all-the-time-with-a-windows-service) always shares the clipboard with the person who signed in.
+It reads only the files that the Windows user at that PC may open.
 
 ### Talk with the other person
 

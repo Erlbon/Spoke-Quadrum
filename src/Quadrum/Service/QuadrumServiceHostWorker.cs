@@ -38,6 +38,7 @@ public static class QuadrumServiceHostWorker
             OnStatus = msg => QuadrumServiceConstants.AppendLog($"[HOST] {msg}"),
             SharesClipboard = true,
         };
+        WindowsClipboard.OpenToSignedInUser();
         using var clipboard = new WindowsClipboard(() => host.SomeoneTakesClipboard, host.SendClipboard);
         host.OnClipboard = clipboard.Put;
 

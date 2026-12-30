@@ -59,6 +59,9 @@ public sealed class QuadrumPeerClient : IDisposable
     public event Action<ClipboardContent>? ClipboardReceived;
     private bool _hostSharesClipboard;
 
+    /// <summary>The pointer at the other computer has a new shape, or somebody else moves it.</summary>
+    public event Action<ControlMessage>? PointerChanged;
+
     /// <summary>The person at the other PC is asked now, for so many seconds. True: this viewer gets control when nobody answers.</summary>
     public event Action<int, bool>? WaitingToBeLetIn;
 
@@ -436,6 +439,8 @@ public sealed class QuadrumPeerClient : IDisposable
                             SetVoiceState(canTalk: true, msg.Talking);
                         else if (msg?.Type == "access")
                             SetViewOnly(msg.ViewOnly);
+                        else if (msg?.Type == "pointer")
+                            PointerChanged?.Invoke(msg);
                         else if (msg?.Type == "clipboard")
                             SetHostSharesClipboard(msg.Clipboard);
                         else if (msg?.Type == "ended")
@@ -474,6 +479,8 @@ public sealed class QuadrumPeerClient : IDisposable
         _microphone.Set(false);
         SetVoiceState(canTalk: false, otherTalks: false);
         SetHostSharesClipboard(false);
+        _clipboard.DropReads();
+        PointerChanged?.Invoke(new ControlMessage { Type = "pointer", Shape = "" });
         SetViewOnly(false);
     }
 

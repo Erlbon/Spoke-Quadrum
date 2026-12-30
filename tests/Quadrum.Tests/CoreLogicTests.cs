@@ -108,15 +108,10 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void DisplayMath_FitAndMapCoordinates()
+    public void DisplayMath_MapsAPlaceInThePictureAndStaysInsideIt()
     {
-        var rect = DisplayMath.ComputeImageRect(1000, 500, 1920, 1080, ViewerScaleMode.Fit);
-        Assert.Equal(500.0, rect.Height, 1);
-        Assert.InRange(rect.Width, 888, 890);
-
-        var (rx, ry) = DisplayMath.MapToRemotePixel(rect.X + rect.Width / 2, rect.Y + rect.Height / 2, rect, 1920, 1080);
-        Assert.InRange(rx, 959, 961);
-        Assert.InRange(ry, 539, 541);
+        Assert.Equal((960, 540), DisplayMath.MapToRemotePixel(444.5, 250, 889, 500, 1920, 1080));
+        Assert.Equal((0, 1079), DisplayMath.MapToRemotePixel(-20, 600, 889, 500, 1920, 1080));
     }
 
     [Fact]

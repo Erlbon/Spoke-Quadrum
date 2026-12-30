@@ -150,6 +150,39 @@ public sealed class HostAccessTests : IDisposable
         }
     }
 
+    /// <summary>Only the names go over at first. What the other computer says must not lead out of the folder the files are pasted in.</summary>
+    [Fact]
+    public async Task Copied_files_are_fetched_through_the_host_and_stay_in_their_folder()
+    {
+        byte[] large = RandomNumberGenerator.GetBytes(700_001);
+        var folder = _dir.CreateSubdirectory("copied").CreateSubdirectory("inside");
+        File.WriteAllBytes(Path.Combine(folder.FullName, "blåbær.bin"), large);
+
+        using var host = StartHost(VisitorAccess.Control);
+        host.SharesClipboard = true;
+        var got = new BlockingCollection<ClipboardContent>();
+        using var from = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(_dir.FullName, "viewer")), _renderer) { SharesClipboard = true };
+        using var to = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(_dir.FullName, "viewer")), _renderer) { SharesClipboard = true };
+        to.ClipboardReceived += got.Add;
+        await ConnectAsync(from, host);
+        await ConnectAsync(to, host);
+
+        from.SendClipboard(CopiedFiles.Offer([folder.Parent!.FullName], read => read()));
+        Assert.True(got.TryTake(out var files, 5000));
+        var list = await CopiedFiles.ListAsync(files!.ReadFile!);
+        Assert.Equal([@"copied", @"copied\inside", @"copied\inside\blåbær.bin"], list.Select(f => f.Path));
+        using var fetched = new MemoryStream();
+        while (fetched.Length < list[2].Size) fetched.Write(await files.ReadFile!(2, fetched.Length, ClipboardLane.MaxReadBytes));
+        Assert.Equal(large, fetched.ToArray());
+        await Assert.ThrowsAsync<IOException>(() => files.ReadFile!(3, 0, 10));
+
+        foreach (string path in new[] { @"..\up.txt", @"C:\Windows\x.txt", @"\\server\x.txt", @"a\..\..\x.txt", "a:stream" })
+        {
+            byte[] bad = JsonSerializer.SerializeToUtf8Bytes(new[] { new CopiedFile(path, false, 1, default) });
+            await Assert.ThrowsAsync<InvalidDataException>(() => CopiedFiles.ListAsync((_, offset, _) => Task.FromResult(offset == 0 ? bad : [])));
+        }
+    }
+
     [Fact]
     public async Task The_service_asks_nobody_and_lets_in_only_who_signs_in()
     {

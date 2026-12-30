@@ -295,12 +295,22 @@
                   PreviewKeyUp="Viewport_PreviewKeyUp"
                   TextInput="Viewport_TextInput">
 
-                <Image x:Name="RemoteImage"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       RenderOptions.BitmapScalingMode="HighQuality"
-                       IsHitTestVisible="False" />
+                <!-- only its scroll bars take the mouse; the picture leaves it to the grid behind -->
+                <ScrollViewer x:Name="PictureScroller" Focusable="False">
+                    <ScrollViewer.Resources>
+                        <!-- the corner between the two bars -->
+                        <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent" />
+                    </ScrollViewer.Resources>
+                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Image x:Name="RemoteImage"
+                               Stretch="Uniform"
+                               RenderOptions.BitmapScalingMode="HighQuality"
+                               SizeChanged="RemoteImage_SizeChanged" />
+                        <Canvas>
+                            <Image x:Name="OthersPointer" Visibility="Collapsed" />
+                        </Canvas>
+                    </Grid>
+                </ScrollViewer>
 
                 <ContentControl x:Name="RdpSurfaceHost"
                                 Visibility="Collapsed"

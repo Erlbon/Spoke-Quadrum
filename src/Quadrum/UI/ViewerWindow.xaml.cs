@@ -61,6 +61,8 @@ public partial class ViewerWindow : Window
     private int _letInSeconds;
     private bool _letInGivesControl;
     private uint _activeRemoteWindowId;
+    private Cursor? _remoteCursor;
+    private Point _othersPointerAt; // as a part of the picture
 
     public int ExitCode { get; private set; } = QuadrumExitCodes.NormalClose;
 
@@ -418,6 +420,7 @@ public partial class ViewerWindow : Window
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
             MessageDialog.Show(this, reason));
         _quadrumClient.AccessChanged += () => Dispatcher.BeginInvoke(ShowAccess);
+        _quadrumClient.PointerChanged += pointer => Dispatcher.BeginInvoke(() => ShowPointer(pointer));
         _quadrumUser = _options.Username;
         _quadrumClient.AskSignIn = AskQuadrumSignIn;
         _letInTimer.Tick += (_, _) =>
@@ -463,6 +466,47 @@ public partial class ViewerWindow : Window
         return dialog.Choice;
     });
 
+    /// <summary>The own pointer gets the shape of the one at the other computer. That one shows only while somebody else moves it.</summary>
+    internal void ShowPointer(ControlMessage pointer)
+    {
+        if (pointer.Shape != null)
+        {
+            _remoteCursor = null;
+            OthersPointer.Source = null;
+            if (pointer.Shape.Length > 0)
+            {
+                try
+                {
+                    (_remoteCursor, var picture) = WindowsPointer.FromPng(Convert.FromBase64String(pointer.Shape), pointer.HotX, pointer.HotY);
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    OthersPointer.Source = picture;
+                    OthersPointer.Width = picture.PixelWidth / dpi.DpiScaleX;
+                    OthersPointer.Height = picture.PixelHeight / dpi.DpiScaleY;
+                    OthersPointer.Margin = new Thickness(-pointer.HotX / dpi.DpiScaleX, -pointer.HotY / dpi.DpiScaleY, 0, 0);
+                }
+                catch (Exception) // the other computer made it: the arrow stays
+                {
+                }
+            }
+            UseRemoteCursor();
+        }
+        OthersPointer.Visibility = pointer.OthersMove ? Visibility.Visible : Visibility.Collapsed;
+        _othersPointerAt = pointer.OthersMove
+            ? new Point((double)pointer.X / pointer.Width, (double)pointer.Y / pointer.Height)
+            : default;
+        PlaceOthersPointer();
+    }
+
+    private void UseRemoteCursor() => ViewportGrid.Cursor = _quadrumClient?.ViewOnly == true ? null : _remoteCursor;
+
+    private void PlaceOthersPointer()
+    {
+        Canvas.SetLeft(OthersPointer, _othersPointerAt.X * RemoteImage.ActualWidth);
+        Canvas.SetTop(OthersPointer, _othersPointerAt.Y * RemoteImage.ActualHeight);
+    }
+
+    private void RemoteImage_SizeChanged(object sender, SizeChangedEventArgs e) => PlaceOthersPointer();
+
     private void ShowLetInCountdown()
     {
         string what = _letInGivesControl
@@ -488,6 +532,7 @@ public partial class ViewerWindow : Window
 
     private void ShowAccess()
     {
+        UseRemoteCursor();
         ViewOnlyBadge.Visibility = _quadrumClient!.ViewOnly ? Visibility.Visible : Visibility.Collapsed;
         SendKeysButton.IsEnabled = !_quadrumClient.ViewOnly;
     }
@@ -776,6 +821,8 @@ public partial class ViewerWindow : Window
     {
         bool fit = _scaleMode == ViewerScaleMode.Fit;
         RemoteImage.Stretch = fit ? Stretch.Uniform : Stretch.None;
+        PictureScroller.HorizontalScrollBarVisibility = PictureScroller.VerticalScrollBarVisibility =
+            fit ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
         SetBarIcon(ScaleButton, fit ? "IconScaleFit" : "IconScaleActual", fit ? "Scale: fit to window" : "Scale: actual size");
         _rdpHost?.SetScaleMode(_scaleMode);
     }
@@ -1336,14 +1383,8 @@ public partial class ViewerWindow : Window
 
     private (int X, int Y) MapPointer(MouseEventArgs e)
     {
-        var pos = e.GetPosition(ViewportGrid);
-        var rect = DisplayMath.ComputeImageRect(
-            ViewportGrid.ActualWidth,
-            ViewportGrid.ActualHeight,
-            _remoteWidth,
-            _remoteHeight,
-            _scaleMode);
-        return DisplayMath.MapToRemotePixel(pos.X, pos.Y, rect, _remoteWidth, _remoteHeight);
+        var pos = e.GetPosition(RemoteImage);
+        return DisplayMath.MapToRemotePixel(pos.X, pos.Y, RemoteImage.ActualWidth, RemoteImage.ActualHeight, _remoteWidth, _remoteHeight);
     }
 
     private static MouseButtons CurrentMouseButtons()
@@ -1372,7 +1413,7 @@ public partial class ViewerWindow : Window
                 TuckFullScreenChrome();
         }
 
-        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0 || PictureScroller.IsMouseOver) return;
         if (_vncDriver != null)
         {
             var (rx, ry) = MapPointer(e);
@@ -1388,7 +1429,7 @@ public partial class ViewerWindow : Window
     private void Viewport_MouseDown(object sender, MouseButtonEventArgs e)
     {
         ViewportGrid.Focus();
-        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0 || PictureScroller.IsMouseOver) return;
         if (_vncDriver != null)
         {
             var (rx, ry) = MapPointer(e);
@@ -1405,7 +1446,7 @@ public partial class ViewerWindow : Window
 
     private void Viewport_MouseUp(object sender, MouseButtonEventArgs e)
     {
-        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0 || PictureScroller.IsMouseOver) return;
         if (_vncDriver != null)
         {
             var (rx, ry) = MapPointer(e);
@@ -1422,7 +1463,7 @@ public partial class ViewerWindow : Window
 
     private void Viewport_MouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_remoteWidth <= 0 || _remoteHeight <= 0) return;
+        if (_remoteWidth <= 0 || _remoteHeight <= 0 || PictureScroller.IsMouseOver) return;
         if (_vncDriver != null)
         {
             var (rx, ry) = MapPointer(e);

@@ -1,22 +1,26 @@
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32.SafeHandles;
 using Quadrum.Core.Protocol;
 
 namespace Quadrum.Win32;
 
 /// <summary>
-/// This PC's clipboard, on a thread of its own: a slow program that owns it holds up no window. It uses the plain Windows
-/// calls and not WPF's, which need the user's own OLE objects and so do not suit the service.
+/// This PC's clipboard, on a thread of its own: a slow program that owns it, or a slow connection, holds up no window. It uses
+/// the plain Windows calls and not WPF's, which need the user's own OLE objects and so do not suit the service.
 /// </summary>
 public sealed class WindowsClipboard : IDisposable
 {
     private const int WmClipboardUpdate = 0x031D;
-    private const uint CfDib = 8, CfUnicodeText = 13, GmemMoveable = 2;
+    private const uint CfDib = 8, CfUnicodeText = 13, CfFiles = 15, GmemMoveable = 2;
     private const int BitmapFileHeaderBytes = 14;
     private const long MaxPixels = 64_000_000; // a small file can say that it is a huge picture
     private static readonly IntPtr MessageOnlyParent = new(-3);
@@ -30,6 +34,7 @@ public sealed class WindowsClipboard : IDisposable
     private readonly Dispatcher _dispatcher;
     private IntPtr _window;
     private uint _ownChange;
+    private RemoteFiles? _files;
 
     /// <param name="wanted">Says whether anyone takes what is copied here. If not, it is not read.</param>
     /// <param name="copied">Gets what somebody copied, but not what <see cref="Put"/> put there.</param>
@@ -69,30 +74,38 @@ public sealed class WindowsClipboard : IDisposable
             }
             return IntPtr.Zero;
         });
+        OleInitialize(IntPtr.Zero);
         AddClipboardFormatListener(_window);
         ready.SetResult(Dispatcher.CurrentDispatcher);
         Dispatcher.Run();
         RemoveClipboardFormatListener(_window);
+        if (_files != null && OleIsCurrentClipboard(_files) == 0) OleSetClipboard(null); // nobody can fetch them any more
     }
 
     private void Read()
     {
         if (!_wanted() || !Open()) return;
         byte[]? text = null, png = null, dib = null;
+        string[] files;
         bool secret;
         try
         {
             secret = IsClipboardFormatAvailable(NoMonitors) || Get(InHistory) is { Length: >= 4 } allowed && BitConverter.ToInt32(allowed) == 0;
-            text = Get(CfUnicodeText);
-            if (text == null) png = Get(PngFormat);
-            if (text == null && png == null) dib = Get(CfDib);
+            files = FilesOf(GetClipboardData(CfFiles));
+            if (files.Length == 0) text = Get(CfUnicodeText);
+            if (files.Length == 0 && text == null) png = Get(PngFormat);
+            if (files.Length == 0 && text == null && png == null) dib = Get(CfDib);
         }
         finally
         {
             CloseClipboard();
         }
 
-        if (text != null)
+        if (files.Length > 0)
+        {
+            _copied(CopiedFiles.Offer(files, AsUser));
+        }
+        else if (text != null)
         {
             string value = Encoding.Unicode.GetString(text);
             int end = value.IndexOf('\0');
@@ -107,6 +120,15 @@ public sealed class WindowsClipboard : IDisposable
 
     private void Write(ClipboardContent content)
     {
+        if (content.ReadFile is { } readFile)
+        {
+            var files = new RemoteFiles(readFile);
+            if (!Repeat(() => OleSetClipboard(files) == 0)) return;
+            _files = files;
+            _ownChange = GetClipboardSequenceNumber();
+            return;
+        }
+
         byte[]? text = null, dib = null;
         if (content.Kind == ClipboardContent.Text) text = Encoding.Unicode.GetBytes(Encoding.UTF8.GetString(content.Data) + '\0');
         else if (content.Kind != ClipboardContent.Picture || (dib = DibFrom(content.Data)) == null) return;
@@ -135,14 +157,55 @@ public sealed class WindowsClipboard : IDisposable
         _ownChange = GetClipboardSequenceNumber();
     }
 
-    private bool Open()
+    private bool Open() => Repeat(() => OpenClipboard(_window));
+
+    private static bool Repeat(Func<bool> succeeds)
     {
-        for (int i = 0; i < 20; i++) // another program can have it for a moment
+        for (int i = 0; i < 20; i++) // another program can have the clipboard for a moment
         {
-            if (OpenClipboard(_window)) return true;
+            if (succeeds()) return true;
             Thread.Sleep(50);
         }
         return false;
+    }
+
+    /// <summary>The service is SYSTEM, and any program can put any path on the clipboard: it reads only what the signed-in user may read.</summary>
+    private static byte[] AsUser(Func<byte[]> read)
+    {
+        using (var own = WindowsIdentity.GetCurrent())
+            if (!own.IsSystem) return read();
+        using var process = Process.GetCurrentProcess();
+        if (!WTSQueryUserToken((uint)process.SessionId, out var user)) throw new UnauthorizedAccessException("Nobody is signed in.");
+        using (user) return WindowsIdentity.RunImpersonated(user, read);
+    }
+
+    /// <summary>Lets the programs of the signed-in user fetch files from the service. Must run before anything else uses COM.</summary>
+    public static void OpenToSignedInUser()
+    {
+        var rights = new RawSecurityDescriptor("O:SYG:SYD:(A;;0x3;;;SY)(A;;0x3;;;IU)S:(ML;;NX;;;ME)");
+        byte[] bytes = new byte[rights.BinaryLength];
+        rights.GetBinaryForm(bytes, 0);
+        IntPtr own = Marshal.AllocHGlobal(bytes.Length + 40);
+        Marshal.Copy(bytes, 0, own, bytes.Length);
+        IntPtr withPointers = own + bytes.Length; // the only form that COM takes
+        Marshal.WriteInt64(withPointers, BitConverter.ToUInt32(bytes) & 0x7FFFFFFF);
+        for (int i = 0; i < 4; i++) // owner, group, labels, rights
+            Marshal.WriteIntPtr(withPointers + 8 + 8 * i, own + BitConverter.ToInt32(bytes, 4 + 4 * i));
+        Marshal.ThrowExceptionForHR(CoInitializeSecurity(withPointers, -1, IntPtr.Zero, IntPtr.Zero, 4, 2, IntPtr.Zero, 0, IntPtr.Zero));
+        Marshal.FreeHGlobal(own);
+    }
+
+    private static string[] FilesOf(IntPtr drop)
+    {
+        if (drop == IntPtr.Zero) return [];
+        var files = new string[DragQueryFileW(drop, uint.MaxValue, null, 0)];
+        for (uint i = 0; i < files.Length; i++)
+        {
+            var path = new char[DragQueryFileW(drop, i, null, 0) + 1];
+            DragQueryFileW(drop, i, path, (uint)path.Length);
+            files[i] = new string(path, 0, path.Length - 1);
+        }
+        return files;
     }
 
     private static byte[]? Get(uint format)
@@ -238,6 +301,12 @@ public sealed class WindowsClipboard : IDisposable
     [DllImport("user32.dll")] private static extern IntPtr GetClipboardData(uint format);
     [DllImport("user32.dll")] private static extern IntPtr SetClipboardData(uint format, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterClipboardFormatW(string name);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint DragQueryFileW(IntPtr drop, uint file, [Out] char[]? path, uint length);
+    [DllImport("wtsapi32.dll", SetLastError = true)] private static extern bool WTSQueryUserToken(uint session, out SafeAccessTokenHandle user);
+    [DllImport("ole32.dll")] private static extern int CoInitializeSecurity(IntPtr rights, int services, IntPtr service, IntPtr reserved1, uint authentication, uint impersonation, IntPtr list, uint capabilities, IntPtr reserved2);
+    [DllImport("ole32.dll")] private static extern int OleInitialize(IntPtr reserved);
+    [DllImport("ole32.dll")] private static extern int OleSetClipboard(System.Runtime.InteropServices.ComTypes.IDataObject? data);
+    [DllImport("ole32.dll")] private static extern int OleIsCurrentClipboard(System.Runtime.InteropServices.ComTypes.IDataObject data);
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalAlloc(uint flags, nuint bytes);
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalFree(IntPtr memory);
     [DllImport("kernel32.dll")] private static extern IntPtr GlobalLock(IntPtr memory);

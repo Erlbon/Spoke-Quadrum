@@ -10,6 +10,7 @@ using Quadrum.Core;
 using Quadrum.Core.Protocol;
 using Quadrum.Media;
 using Quadrum.Peer;
+using Quadrum.Win32;
 
 namespace Quadrum.Host;
 
@@ -71,6 +72,8 @@ public sealed class QuadrumHostServer : IDisposable
     }
 
     private volatile bool _sharesClipboard;
+
+    internal Func<PointerState?> ReadPointer { get; init; } = WindowsPointer.Read;
 
     public bool SomeoneTakesClipboard => ClipboardTakers().Any();
 
@@ -268,6 +271,8 @@ public sealed class QuadrumHostServer : IDisposable
                 _ = QuadrumFraming.WriteAudioAsync(ssl, writeLock, pkt, ct).ContinueWith(_ => { }, TaskScheduler.Default);
             };
             volatile_ref_bool forceKeyframe = new();
+            void SendPointer(ControlMessage message) =>
+                QuadrumFraming.WriteControlAsync(ssl, writeLock, message, ct).GetAwaiter().GetResult();
             var visitor = new HostVisitor(
                 visitorName,
                 remoteAddress.ToString(),
@@ -339,7 +344,8 @@ public sealed class QuadrumHostServer : IDisposable
                             bool preferHevc = msg.PreferHevc;
                             forceKeyframe.Value = true;
                             streamTask = Task.Factory.StartNew(
-                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe, sct, ct),
+                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe,
+                                    new PointerReporter((x, y) => _input.PutPointerAt(ssl, x, y), WindowsPointer.Picture), SendPointer, sct, ct),
                                 sct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                             if (msg.AudioEnabled) audio.Start(msg.MuteHost);
                             break;
@@ -383,6 +389,7 @@ public sealed class QuadrumHostServer : IDisposable
             finally
             {
                 Access.Leave(visitor);
+                visitor.Clipboard?.DropReads();
                 _input.EndSession(ssl);
                 if (_voiceSessions.TryRemove(ssl, out _)) OnVoiceChanged?.Invoke();
                 StopVideoStream();
@@ -403,6 +410,8 @@ public sealed class QuadrumHostServer : IDisposable
         int fps,
         bool preferHevc,
         volatile_ref_bool forceKeyframe,
+        PointerReporter pointer,
+        Action<ControlMessage> sendPointer,
         CancellationToken ct,
         CancellationToken sessionCt)
     {
@@ -521,6 +530,12 @@ public sealed class QuadrumHostServer : IDisposable
                     }
                 }
 
+                if (ReadPointer() is { } state && pointer.Next(state, PictureArea(hwnd)) is { } news)
+                {
+                    try { sendPointer(news); }
+                    catch { break; }
+                }
+
                 int sleepMs = (int)Math.Max(2, frameIntervalMs - (swClock.ElapsedMilliseconds - t0));
                 if (ct.WaitHandle.WaitOne(sleepMs)) break;
             }
@@ -530,6 +545,13 @@ public sealed class QuadrumHostServer : IDisposable
             QuadrumMediaNative.openuu_encoder_destroy(encoder);
             if (dxgi != IntPtr.Zero) QuadrumMediaNative.openuu_dxgi_capturer_destroy(dxgi);
         }
+    }
+
+    private static HostWindowCatalog.RECT PictureArea(IntPtr hwnd)
+    {
+        if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var bounds)) return bounds;
+        var (width, height) = HostInputInjector.ScreenSize();
+        return new HostWindowCatalog.RECT { Right = width, Bottom = height };
     }
 
     public void Dispose()
