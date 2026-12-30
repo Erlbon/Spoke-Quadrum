@@ -174,16 +174,13 @@ public sealed class StartWindow : Window
         string name = computer.Port == usual ? computer.Host : $"{computer.Host}, port {computer.Port}";
         string details = NameOf(computer.Protocol) + (computer.User != null ? $", {computer.User}" : "");
 
-        var open = new Button
+        var text = new TextBlock
         {
-            Content = new TextBlock
-            {
-                Inlines = { new Run(name) { FontWeight = FontWeights.SemiBold }, new Run($"   {details}") { FontSize = 12 } },
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            },
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            ToolTip = $"Connect to {name}: {details}",
+            Inlines = { new Run(name) { FontWeight = FontWeights.SemiBold }, new Run($"   {details}") { FontSize = 12 } },
+            TextTrimming = TextTrimming.CharacterEllipsis,
         };
+        var open = new Button { Content = text, ToolTip = $"Connect to {name}: {details}" };
+        open.SizeChanged += (_, e) => text.Width = e.NewSize.Width - 26; // a button centres its words: as wide as itself, they start at the left
         AutomationProperties.SetName(open, $"Connect to {name}, {details}");
         open.Click += (_, _) => Open(computer);
 
