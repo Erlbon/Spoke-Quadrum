@@ -116,8 +116,8 @@ public sealed class TerminalEngineSession : IDisposable
     {
         lock (_sync)
         {
-            _screen.DefaultForeground = foreground;
-            _screen.DefaultBackground = background;
+            // Cells keep the colour they were written in; a new theme also recolours those in the default colours.
+            _screen.ApplyTheme(_screen.Theme.WithDefaultForeground(foreground).WithDefaultBackground(background).WithCursorColor(foreground));
         }
         ScreenChanged?.Invoke();
     }

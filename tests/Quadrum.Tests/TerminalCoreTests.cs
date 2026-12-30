@@ -18,6 +18,20 @@ namespace Quadrum.Tests;
 public sealed class TerminalCoreTests
 {
     [Fact]
+    public void ANewThemeRecoloursTextThatIsAlreadyThere()
+    {
+        using var session = new TerminalEngineSession(20, 3, 100, 0xFF111111, 0xFFEEEEEE);
+        session.FeedOutputText("a\u001b[38;2;212;160;58mb");
+
+        session.SetDefaultColors(0xFFEEEEEE, 0xFF111111);
+
+        TerminalSnapshotCell[] row = session.CaptureViewport().Cells[0];
+        Assert.Equal((0xFFEEEEEEu, 0xFF111111u), (row[0].Foreground, row[0].Background));
+        Assert.Equal((0xFFD4A03Au, 0xFF111111u), (row[1].Foreground, row[1].Background));
+        Assert.Equal((0xFFEEEEEEu, 0xFF111111u), (row[5].Foreground, row[5].Background));
+    }
+
+    [Fact]
     public void SmallWheelMovementsAddUp()
     {
         var w = new WheelSteps();
