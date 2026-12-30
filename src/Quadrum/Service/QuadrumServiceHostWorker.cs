@@ -15,6 +15,7 @@ public static class QuadrumServiceHostWorker
 {
     public static int Run(SessionLaunchOptions options)
     {
+        WindowsClipboard.OpenToSignedInUser();
         string cfgDir = !string.IsNullOrWhiteSpace(options.ConfigDir)
             ? options.ConfigDir.Trim()
             : QuadrumServiceConstants.ProgramDataDir;
@@ -38,7 +39,6 @@ public static class QuadrumServiceHostWorker
             OnStatus = msg => QuadrumServiceConstants.AppendLog($"[HOST] {msg}"),
             SharesClipboard = true,
         };
-        WindowsClipboard.OpenToSignedInUser();
         using var clipboard = new WindowsClipboard(() => host.SomeoneTakesClipboard, host.SendClipboard);
         host.OnClipboard = clipboard.Put;
 
