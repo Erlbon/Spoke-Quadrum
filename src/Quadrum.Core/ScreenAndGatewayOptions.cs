@@ -9,7 +9,7 @@ public enum ScreenSelectionMode
     SelectedScreens,
 }
 
-public readonly record struct MonitorRect(int Index, int Left, int Top, int Width, int Height, bool IsPrimary)
+public readonly record struct MonitorRect(int Index, int Left, int Top, int Width, int Height, bool IsPrimary, int Number = 0)
 {
     public int Right => Left + Width;
     public int Bottom => Top + Height;

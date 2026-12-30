@@ -31,7 +31,7 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 
 | Button | What it does |
 |---|---|
-| **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. Only for `quadrum` |
+| **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. If it has more than one screen, choose one of them: they are numbered from left to right. Only for `quadrum` |
 | **Microphone** | Talk with the person at the other computer. Only for `quadrum`, see [Talk while you help](#talk-while-you-help) |
 | **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
 | **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |

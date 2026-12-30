@@ -54,7 +54,7 @@ public sealed class LoopbackCaptureDriver : IDisposable
         int rawH = 720;
         if (_targetHwnd == IntPtr.Zero)
         {
-            dxgi = QuadrumMediaNative.openuu_dxgi_capturer_create(out int sw, out int sh);
+            dxgi = QuadrumMediaNative.openuu_dxgi_capturer_create(screen: 0, out int sw, out int sh);
             if (sw > 0 && sh > 0)
             {
                 rawW = sw;

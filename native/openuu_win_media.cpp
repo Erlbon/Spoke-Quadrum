@@ -98,6 +98,23 @@ void query_physical_screen_size(int32_t *out_w, int32_t *out_h) {
     if (out_h) *out_h = std::max(480, h);
 }
 
+std::wstring screen_device_name(int32_t screen) {
+    return L"\\\\.\\DISPLAY" + std::to_wstring(screen);
+}
+
+RECT query_screen_rect(int32_t screen) {
+    DEVMODEW dm = {};
+    dm.dmSize = sizeof(dm);
+    if (screen > 0 && EnumDisplaySettingsW(screen_device_name(screen).c_str(), ENUM_CURRENT_SETTINGS, &dm) &&
+        dm.dmPelsWidth > 0 && dm.dmPelsHeight > 0) {
+        return {dm.dmPosition.x, dm.dmPosition.y,
+                dm.dmPosition.x + static_cast<LONG>(dm.dmPelsWidth), dm.dmPosition.y + static_cast<LONG>(dm.dmPelsHeight)};
+    }
+    int32_t w = 0, h = 0;
+    query_physical_screen_size(&w, &h);
+    return {0, 0, w, h};
+}
+
 struct FilterSpan {
     int32_t start;
     int32_t count;
@@ -482,6 +499,7 @@ struct OpenUUDxgiCapturer {
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IDXGIOutputDuplication> duplication;
     ComPtr<ID3D11Texture2D> stagingTex;
+    int32_t screen = 0;
     int32_t screenW = 0;
     int32_t screenH = 0;
     int32_t lastDstW = 0;
@@ -595,16 +613,20 @@ bool init_dxgi_duplication(OpenUUDxgiCapturer *cap) {
     if (!cap) return false;
     reset_dxgi_state(cap);
     cap->lastReinitAttemptTick = GetTickCount64();
-    query_physical_screen_size(&cap->screenW, &cap->screenH);
+    const RECT area = query_screen_rect(cap->screen);
+    cap->screenW = area.right - area.left;
+    cap->screenH = area.bottom - area.top;
 
     // On Optimus / hybrid-GPU laptops (e.g. Intel iGPU + NVIDIA dGPU), D3D11CreateDevice(nullptr, ...)
     // may pick the discrete GPU which has zero display outputs attached or returns DXGI_ERROR_UNSUPPORTED
     // on DuplicateOutput. Enumerate adapters via IDXGIFactory1 to find the adapter that actually drives the
-    // primary desktop monitor (0, 0) and create the D3D11 device directly on that adapter!
+    // wanted monitor, or else the primary one (0, 0), and create the D3D11 device directly on that adapter!
     ComPtr<IDXGIAdapter1> chosenAdapter;
     ComPtr<IDXGIOutput> chosenOutput;
     ComPtr<IDXGIFactory1> factory;
     if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void **>(factory.GetAddressOf()))) && factory) {
+        const std::wstring wanted = screen_device_name(cap->screen);
+        bool fallbackIsPrimary = false;
         ComPtr<IDXGIAdapter1> fallbackAdapter;
         ComPtr<IDXGIOutput> fallbackOutput;
         for (UINT aIdx = 0; ; ++aIdx) {
@@ -619,12 +641,14 @@ bool init_dxgi_duplication(OpenUUDxgiCapturer *cap) {
                 }
                 DXGI_OUTPUT_DESC oDesc = {};
                 if (SUCCEEDED(candOutput->GetDesc(&oDesc)) && oDesc.AttachedToDesktop) {
-                    if (oDesc.DesktopCoordinates.left == 0 && oDesc.DesktopCoordinates.top == 0) {
+                    const bool primary = oDesc.DesktopCoordinates.left == 0 && oDesc.DesktopCoordinates.top == 0;
+                    if (cap->screen > 0 ? wanted == oDesc.DeviceName : primary) {
                         chosenAdapter = candAdapter;
                         chosenOutput = candOutput;
                         break;
                     }
-                    if (!fallbackOutput) {
+                    if (!fallbackOutput || (primary && !fallbackIsPrimary)) {
+                        fallbackIsPrimary = primary;
                         fallbackAdapter = candAdapter;
                         fallbackOutput = candOutput;
                     }
@@ -682,6 +706,12 @@ bool init_dxgi_duplication(OpenUUDxgiCapturer *cap) {
         if (w > 0 && h > 0) {
             cap->screenW = w;
             cap->screenH = h;
+        }
+        if (desc.Rotation > DXGI_MODE_ROTATION_IDENTITY) {
+            // Duplication gives the picture of a turned monitor unturned; GDI gives it as the user sees it
+            cap->formatMismatchPermanent = true;
+            reset_dxgi_state(cap);
+            return false;
         }
     }
 
@@ -1890,13 +1920,12 @@ OPENUU_MEDIA_API int32_t openuu_get_input_desktop_state(
     return 1;
 }
 
-OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t *out_screen_w, int32_t *out_screen_h) {
+OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t screen, int32_t *out_screen_w, int32_t *out_screen_h) {
     auto *cap = new OpenUUDxgiCapturer();
+    cap->screen = screen;
     sync_current_thread_to_input_desktop_impl(nullptr);
     cap->lastDesktopCheckTick = GetTickCount64();
-    if (!init_dxgi_duplication(cap)) {
-        query_physical_screen_size(&cap->screenW, &cap->screenH);
-    }
+    init_dxgi_duplication(cap);
 
     if (out_screen_w) *out_screen_w = cap->screenW;
     if (out_screen_h) *out_screen_h = cap->screenH;
@@ -2057,8 +2086,9 @@ OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
     // Reliable GDI fallback on the synced input desktop (also renders LogonUI / UAC cleanly as SYSTEM).
     HDC screenDC = GetDC(nullptr);
     if (!screenDC) return -2;
-    int32_t scrW = 0, scrH = 0;
-    query_physical_screen_size(&scrW, &scrH);
+    const RECT area = query_screen_rect(cap->screen);
+    const int32_t scrW = area.right - area.left;
+    const int32_t scrH = area.bottom - area.top;
 
     BITMAPINFO bmi = {};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -2074,7 +2104,7 @@ OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
     int32_t rc = -3;
     if (dib && dibBits) {
         HGDIOBJ old = SelectObject(memDC, dib);
-        BOOL bltOk = BitBlt(memDC, 0, 0, scrW, scrH, screenDC, 0, 0, SRCCOPY | CAPTUREBLT);
+        BOOL bltOk = BitBlt(memDC, 0, 0, scrW, scrH, screenDC, area.left, area.top, SRCCOPY | CAPTUREBLT);
         if (!bltOk) {
             DWORD bltErr = GetLastError();
             rc = (bltErr == ERROR_ACCESS_DENIED) ? -10 : -4;

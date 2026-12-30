@@ -23,6 +23,9 @@ public sealed class RemoteWindowSummary
     public int Height { get; set; }
 }
 
+/// <param name="Number">Windows' own number for the screen. It stays the same while others come and go.</param>
+public sealed record RemoteScreenSummary(int Number, int Width, int Height, bool Main);
+
 public sealed class ControlMessage
 {
     public string Type { get; set; } = "";
@@ -38,6 +41,7 @@ public sealed class ControlMessage
     public string? Reason { get; set; }
 
     public uint WindowId { get; set; }
+    public int Screen { get; set; }          // "start_stream", "mouse": the number of the screen; 0: the main one
     public int Fps { get; set; }
     public bool PreferHevc { get; set; }
     public bool AudioEnabled { get; set; }
@@ -66,6 +70,7 @@ public sealed class ControlMessage
     public string? Shortcut { get; set; }
 
     public List<RemoteWindowSummary>? Windows { get; set; }
+    public List<RemoteScreenSummary>? Screens { get; set; } // "window_list": from left to right
 }
 
 public readonly struct EncodedAudioPacket

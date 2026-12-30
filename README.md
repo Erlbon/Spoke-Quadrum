@@ -20,7 +20,7 @@ The file `SHA256SUMS` on the same page has the checksums of the zips.
 |---|---|
 | A Windows PC with Remote Desktop | An RDP session, also through an RD Gateway |
 | A PC with a VNC server, or a QEMU virtual machine | A VNC session |
-| A PC that runs Quadrum | Its full desktop, or one window of it |
+| A PC that runs Quadrum | Its full desktop, one screen at a time, or one window of it |
 | A computer with an SSH server | A terminal |
 | Linux in WSL on your own PC | A terminal |
 

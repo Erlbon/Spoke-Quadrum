@@ -102,8 +102,9 @@ OPENUU_MEDIA_API int32_t openuu_capture_hwnd_bgra(
     uint64_t *out_frame_hash
 );
 
-/// Create a DXGI Desktop Duplication capturer (with automatic GDI BitBlt fallback) for the primary monitor.
-OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t *out_screen_w, int32_t *out_screen_h);
+/// Create a DXGI Desktop Duplication capturer (with automatic GDI BitBlt fallback) for one monitor:
+/// the number in its device name (`\\.\DISPLAY2` is 2), or 0 for the primary one. A monitor that is gone gives the primary one.
+OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t screen, int32_t *out_screen_w, int32_t *out_screen_h);
 
 OPENUU_MEDIA_API void openuu_dxgi_capturer_destroy(OpenUUDxgiCapturer *cap);
 
