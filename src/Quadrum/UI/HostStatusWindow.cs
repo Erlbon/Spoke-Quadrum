@@ -20,6 +20,9 @@ public sealed class HostStatusWindow : Window
 {
     private readonly QuadrumHostServer _server;
     private readonly TextBlock _statusText;
+    private readonly TextBox _pinBox;
+    private readonly StackPanel _visitorRows = new();
+    private readonly SharingSign _sign;
     private readonly TextBox _webUrlBox;
     private readonly CheckBox _webToggle;
     private readonly TalkButton _talk;
@@ -44,7 +47,7 @@ public sealed class HostStatusWindow : Window
         _preferredWebPort = options.WebPort is >= 1 and <= 65535 ? options.WebPort : port + 1;
 
         _server = new QuadrumHostServer(IPAddress.Any, port, configDir: options.ResolveConfigDir()) { OffersVoice = true };
-        _statusText = new TextBlock { Text = "Starting host…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
+        _statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) };
 
         _talkText = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
         _talk = CreateTalkButton();
@@ -61,7 +64,9 @@ public sealed class HostStatusWindow : Window
             _talk.TurnOff();
             TalkButton.ShowMicrophoneFailed(this);
         });
-        _server.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
+        _server.Access.Ask = AskFirst;
+        _server.Access.OnChanged = () => Dispatcher.BeginInvoke(ShowVisitors);
+        _sign = new SharingSign(Close);
         try
         {
             _server.Start();
@@ -71,6 +76,7 @@ public sealed class HostStatusWindow : Window
             _server.Dispose();
             throw;
         }
+        _statusText.Text = $"Quadrum Host listening on port {_server.BoundPort}";
 
         var root = new StackPanel { Margin = new Thickness(18) };
         root.Children.Add(new TextBlock
@@ -82,7 +88,7 @@ public sealed class HostStatusWindow : Window
         });
         root.Children.Add(new TextBlock
         {
-            Text = "Anyone with the access PIN can see and control this computer. Connections are direct: Quadrum uses no server on the internet.",
+            Text = "With the access PIN, another computer can see and control this one. Connections are direct: Quadrum uses no server on the internet.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 12),
@@ -95,8 +101,20 @@ public sealed class HostStatusWindow : Window
             : $"127.0.0.1:{_server.BoundPort}";
 
         AddReadOnlyField(root, "Address (LAN / Tailscale)", addresses, mono: true);
-        AddReadOnlyField(root, "Access PIN", _server.Pin, mono: true);
+        _pinBox = AddReadOnlyField(root, "Access PIN", _server.Access.Pin, mono: true);
         AddReadOnlyField(root, "TLS SHA-256 fingerprint", _server.CertFingerprint, mono: true);
+
+        var askFirst = new CheckBox
+        {
+            Content = "Ask me first when someone wants in",
+            IsChecked = true,
+            Margin = new Thickness(0, 6, 0, 4),
+            ToolTip = "Turn this off when you leave this PC and will connect to it yourself. The PIN is then enough, and gives control.",
+        };
+        LocalPerson.Only(askFirst);
+        askFirst.Checked += (_, _) => _server.Access.Ask = AskFirst;
+        askFirst.Unchecked += (_, _) => _server.Access.Ask = null;
+        root.Children.Add(askFirst);
 
         // Opt-in LAN browser viewer (cards 2578A, 2912A: off by default unless --web-port is set or ticked)
         _webToggle = new CheckBox
@@ -123,7 +141,7 @@ public sealed class HostStatusWindow : Window
                 {
                     try
                     {
-                        _webServer = new QuadrumWebViewerServer(IPAddress.Any, _preferredWebPort, _server.Certificate, _server.Pin);
+                        _webServer = new QuadrumWebViewerServer(IPAddress.Any, _preferredWebPort, _server.Certificate, _server.Access);
                         _webServer.OnStatus = msg => Dispatcher.BeginInvoke(() => _statusText.Text = msg);
                         _webServer.Start();
                         _webUrlBox.Text = $"https://{primaryIp}:{_webServer.BoundPort}/";
@@ -150,6 +168,8 @@ public sealed class HostStatusWindow : Window
         root.Children.Add(_webUrlBox);
         if (options.WebPort > 0) SyncWebServer();
 
+        root.Children.Add(CreateVisitorList());
+        ShowVisitors();
         root.Children.Add(CreateTalkRow());
         ShowVoice();
         root.Children.Add(_statusText);
@@ -168,7 +188,7 @@ public sealed class HostStatusWindow : Window
         AutomationProperties.SetName(copyPin, "Copy PIN");
         copyPin.Click += (_, _) =>
         {
-            try { Clipboard.SetText(_server.Pin); } catch { }
+            try { Clipboard.SetText(_server.Access.Pin); } catch { }
             _statusText.Text = "PIN copied to clipboard.";
         };
 
@@ -189,7 +209,78 @@ public sealed class HostStatusWindow : Window
         {
             _webServer?.Dispose();
             _server.Dispose();
+            _sign.EndSharing();
         };
+    }
+
+    private Task<VisitorAccess> AskFirst(string name, string address, CancellationToken ct) =>
+        LetInWindow.AskAsync(Dispatcher, name, address, ct);
+
+    private StackPanel CreateVisitorList()
+    {
+        var heading = new TextBlock { Text = "Connected now", FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 2) };
+        AutomationProperties.SetName(_visitorRows, "Connected now");
+        return new StackPanel { Children = { heading, _visitorRows } };
+    }
+
+    private void ShowVisitors()
+    {
+        _pinBox.Text = _server.Access.Pin; // new after someone was disconnected
+        var visitors = _server.Access.Visitors;
+        _visitorRows.Children.Clear();
+        foreach (var visitor in visitors) _visitorRows.Children.Add(CreateVisitorRow(visitor));
+        if (visitors.Length == 0)
+        {
+            var nobody = new TextBlock { Text = "Nobody is connected", FontSize = 12 };
+            nobody.SetResourceReference(TextBlock.ForegroundProperty, "QuadrumSubtext");
+            _visitorRows.Children.Add(nobody);
+        }
+        _sign.ShowFor(visitors);
+    }
+
+    private DockPanel CreateVisitorRow(HostVisitor visitor)
+    {
+        var access = new Button
+        {
+            Content = visitor.CanControl ? "Control ▾" : "Look ▾",
+            MinWidth = 88,
+            Margin = new Thickness(8, 0, 8, 0),
+        };
+        AutomationProperties.SetName(access, $"{visitor.Name} can {(visitor.CanControl ? "control" : "look")}");
+        LocalPerson.Only(access);
+        access.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { PlacementTarget = access };
+            LocalPerson.Only(menu);
+            foreach (bool control in new[] { false, true })
+            {
+                var item = new MenuItem { Header = control ? "Control: see, and use the mouse and keyboard" : "Look: see only", IsChecked = visitor.CanControl == control };
+                item.Click += (_, _) => _server.Access.SetControl(visitor, control);
+                menu.Items.Add(item);
+            }
+            menu.IsOpen = true;
+        };
+
+        var disconnect = new Button { Content = "Disconnect", MinWidth = 92, ToolTip = "They need the new PIN to come back. The others stay connected." };
+        AutomationProperties.SetName(disconnect, $"Disconnect {visitor.Name}");
+        disconnect.Click += (_, _) =>
+        {
+            _server.Access.Disconnect(visitor);
+            _statusText.Text = $"{visitor.Name} is disconnected. There is a new PIN.";
+        };
+
+        var where = new Run($"  {visitor.Address}, since {visitor.Since:HH:mm}") { FontSize = 12 };
+        where.SetResourceReference(TextElement.ForegroundProperty, "QuadrumSubtext");
+        var who = new TextBlock(new Run(visitor.Name) { FontWeight = FontWeights.SemiBold })
+        {
+            Inlines = { where },
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { access, disconnect } };
+        DockPanel.SetDock(buttons, Dock.Right);
+        return new DockPanel { Margin = new Thickness(0, 2, 0, 4), Children = { buttons, who } };
     }
 
     private TalkButton CreateTalkButton()
@@ -240,7 +331,7 @@ public sealed class HostStatusWindow : Window
         };
     }
 
-    private static void AddReadOnlyField(Panel parent, string label, string value, bool mono)
+    private static TextBox AddReadOnlyField(Panel parent, string label, string value, bool mono)
     {
         parent.Children.Add(new TextBlock
         {
@@ -259,6 +350,7 @@ public sealed class HostStatusWindow : Window
         };
         AutomationProperties.SetName(box, label);
         parent.Children.Add(box);
+        return box;
     }
 
     private static IEnumerable<string> GetLocalIpv4Addresses()

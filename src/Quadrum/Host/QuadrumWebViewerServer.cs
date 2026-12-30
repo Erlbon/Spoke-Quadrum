@@ -22,6 +22,7 @@ namespace Quadrum.Host;
 /// </summary>
 public sealed class QuadrumWebViewerServer : IDisposable
 {
+    private const string VisitorName = "A browser"; // it has no name of its own
     private const string WsMagicGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -34,7 +35,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
     private static readonly TimeSpan SignInTime = TimeSpan.FromSeconds(15); // the page answers the challenge by itself
 
     private readonly X509Certificate2 _certificate;
-    private readonly string _pin;
+    private readonly HostAccess _access;
     private readonly string _hostName;
     private readonly TcpListener _listener;
     private readonly HostInputInjector _input = new();
@@ -53,12 +54,12 @@ public sealed class QuadrumWebViewerServer : IDisposable
         IPAddress bindAddress,
         int port,
         X509Certificate2 certificate,
-        string pin,
+        HostAccess access,
         string? hostName = null,
         Func<int, int, int, byte[], bool>? syntheticFrameGenerator = null)
     {
         _certificate = certificate;
-        _pin = pin;
+        _access = access;
         _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
         _syntheticFrameGenerator = syntheticFrameGenerator;
         _listener = new TcpListener(bindAddress, port);
@@ -209,7 +210,7 @@ public sealed class QuadrumWebViewerServer : IDisposable
         bool? pinOk = _pinLimiter.Check(
             remoteAddress,
             DateTimeOffset.UtcNow,
-            () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, "web", authMsg.PinProof ?? ""));
+            () => QuadrumTlsIdentity.VerifyPinProof(_access.Pin, nonce, "web", authMsg.PinProof ?? ""));
         if (pinOk == null)
         {
             await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = false, Reason = "Too many failed PIN attempts." }, signInCt).ConfigureAwait(false);
@@ -222,13 +223,34 @@ public sealed class QuadrumWebViewerServer : IDisposable
             return;
         }
 
-        await SendJsonAsync(new ControlMessage { Type = "auth_ack", Accepted = true, HostName = _hostName }, signInCt).ConfigureAwait(false);
+        var nextMessage = ReadControlMessageAsync(ws, ct);
+        var access = await _access.AdmitAsync(
+            VisitorName,
+            remoteAddress.ToString(),
+            tellToWait: () => SendJsonAsync(new ControlMessage { Type = "asking", HostName = _hostName }, ct),
+            otherSideActs: nextMessage,
+            ct).ConfigureAwait(false);
+        await SendJsonAsync(new ControlMessage
+        {
+            Type = "auth_ack",
+            Accepted = access != VisitorAccess.Refused,
+            Reason = access == VisitorAccess.Refused ? $"Nobody at {_hostName} let you in." : null,
+            HostName = _hostName,
+            ViewOnly = access == VisitorAccess.Look,
+        }, ct).ConfigureAwait(false);
+        if (access == VisitorAccess.Refused) return;
         signInSlot.Dispose();
-        OnStatus?.Invoke("Browser viewer connected");
 
         CancellationTokenSource? streamCts = null;
         Task? streamTask = null;
         var forceKeyframe = new VolatileFlag();
+        var visitor = new HostVisitor(
+            VisitorName,
+            remoteAddress.ToString(),
+            canControl: access == VisitorAccess.Control,
+            send: message => SendJsonAsync(message, ct),
+            letGoOfInput: () => _input.EndSession(ws),
+            end: ws.Abort);
 
         void StopStream()
         {
@@ -242,10 +264,12 @@ public sealed class QuadrumWebViewerServer : IDisposable
 
         try
         {
+            _access.Enter(visitor);
             while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
-                var msg = await ReadControlMessageAsync(ws, ct).ConfigureAwait(false);
+                var msg = await nextMessage.ConfigureAwait(false);
                 if (msg == null) break;
+                nextMessage = ReadControlMessageAsync(ws, ct);
 
                 switch (msg.Type)
                 {
@@ -278,16 +302,17 @@ public sealed class QuadrumWebViewerServer : IDisposable
                     case "text":
                     case "resize":
                     case "shortcut":
-                        if (_input.RefusalFor(msg) is { } refusal)
+                        if (visitor.CanControl && _input.RefusalFor(msg) is { } refusal)
                             await SendJsonAsync(refusal, ct).ConfigureAwait(false);
                         else
-                            _input.Enqueue(ws, msg);
+                            visitor.PassInput(() => _input.Enqueue(ws, msg));
                         break;
                 }
             }
         }
         finally
         {
+            _access.Leave(visitor);
             _input.EndSession(ws);
             StopStream();
         }

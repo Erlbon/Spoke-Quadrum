@@ -28,7 +28,6 @@ public sealed class QuadrumHostServer : IDisposable
 
     private readonly X509Certificate2 _certificate;
     private readonly string _fingerprint;
-    private readonly string _pin;
     private readonly string _hostName;
     private readonly TcpListener _listener;
     private readonly HostInputInjector _input = new();
@@ -46,7 +45,7 @@ public sealed class QuadrumHostServer : IDisposable
     public int BoundPort { get; private set; }
     internal X509Certificate2 Certificate => _certificate;
     public string CertFingerprint => _fingerprint;
-    public string Pin => _pin;
+    public HostAccess Access { get; }
     public Action? OnRequestSas { get => _input.OnRequestSas; set => _input.OnRequestSas = value; }
     public Action<string>? OnStatus { get; set; }
 
@@ -76,7 +75,7 @@ public sealed class QuadrumHostServer : IDisposable
         _hostName = string.IsNullOrWhiteSpace(hostName) ? Environment.MachineName : hostName.Trim();
         _certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir, _hostName);
         _fingerprint = QuadrumTlsIdentity.Sha256Fingerprint(_certificate);
-        _pin = string.IsNullOrWhiteSpace(pin) ? QuadrumTlsIdentity.GeneratePin() : pin.Trim();
+        Access = new HostAccess(pin);
         _syntheticFrameGenerator = syntheticFrameGenerator;
         _listener = new TcpListener(bindAddress, port);
         _microphone.OnVoice = SendVoice;
@@ -187,7 +186,7 @@ public sealed class QuadrumHostServer : IDisposable
             bool? pinOk = _pinLimiter.Check(
                 remoteAddress,
                 DateTimeOffset.UtcNow,
-                () => QuadrumTlsIdentity.VerifyPinProof(_pin, nonce, _fingerprint, auth.PinProof ?? ""));
+                () => QuadrumTlsIdentity.VerifyPinProof(Access.Pin, nonce, _fingerprint, auth.PinProof ?? ""));
             if (pinOk == null)
             {
                 await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
@@ -210,13 +209,26 @@ public sealed class QuadrumHostServer : IDisposable
                 return;
             }
 
+            var nextFrame = QuadrumFraming.ReadFrameAsync(ssl, ct, MaxSignInFrameBytes);
+            string visitorName = HostAccess.CleanName(auth.HostName);
+            var access = await Access.AdmitAsync(
+                visitorName,
+                remoteAddress.ToString(),
+                tellToWait: () => auth.HostName == null
+                    ? Task.CompletedTask // up to 0.1.9.2: it understands only an answer, and waits 10 seconds for it
+                    : QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage { Type = "asking" }, ct),
+                otherSideActs: nextFrame,
+                ct).ConfigureAwait(false);
             await QuadrumFraming.WriteControlAsync(ssl, writeLock, new ControlMessage
             {
                 Type = "auth_ack",
-                Accepted = true,
+                Accepted = access != VisitorAccess.Refused,
+                Reason = access == VisitorAccess.Refused ? $"Nobody at {_hostName} let you in." : null,
                 HostName = _hostName,
                 Voice = OffersVoice,
-            }, signInCt).ConfigureAwait(false);
+                ViewOnly = access == VisitorAccess.Look,
+            }, ct).ConfigureAwait(false);
+            if (access == VisitorAccess.Refused) return;
             slot.Dispose();
 
             OnStatus?.Invoke($"Client connected from {tcp.Client.RemoteEndPoint}");
@@ -236,6 +248,13 @@ public sealed class QuadrumHostServer : IDisposable
                 _ = QuadrumFraming.WriteAudioAsync(ssl, writeLock, pkt, ct).ContinueWith(_ => { }, TaskScheduler.Default);
             };
             volatile_ref_bool forceKeyframe = new();
+            var visitor = new HostVisitor(
+                visitorName,
+                remoteAddress.ToString(),
+                canControl: access == VisitorAccess.Control,
+                send: message => QuadrumFraming.WriteControlAsync(ssl, writeLock, message, ct),
+                letGoOfInput: () => _input.EndSession(ssl),
+                end: tcp.Dispose);
 
             void StopVideoStream()
             {
@@ -249,6 +268,7 @@ public sealed class QuadrumHostServer : IDisposable
 
             try
             {
+                Access.Enter(visitor);
                 if (OffersVoice && auth.Voice)
                 {
                     _voiceSessions[ssl] = voice;
@@ -257,8 +277,9 @@ public sealed class QuadrumHostServer : IDisposable
 
                 while (!ct.IsCancellationRequested)
                 {
-                    var frame = await QuadrumFraming.ReadFrameAsync(ssl, ct).ConfigureAwait(false);
+                    var frame = await nextFrame.ConfigureAwait(false);
                     if (frame == null) break;
+                    nextFrame = QuadrumFraming.ReadFrameAsync(ssl, ct);
                     if (frame.Value.Kind == QuadrumFrameKind.Voice && voice.Talks)
                     {
                         Volatile.Write(ref _lastVoiceMs, Environment.TickCount64);
@@ -320,16 +341,17 @@ public sealed class QuadrumHostServer : IDisposable
                         case "text":
                         case "resize":
                         case "shortcut":
-                            if (_input.RefusalFor(msg) is { } refusal)
+                            if (visitor.CanControl && _input.RefusalFor(msg) is { } refusal)
                                 await QuadrumFraming.WriteControlAsync(ssl, writeLock, refusal, ct).ConfigureAwait(false);
                             else
-                                _input.Enqueue(ssl, msg);
+                                visitor.PassInput(() => _input.Enqueue(ssl, msg));
                             break;
                     }
                 }
             }
             finally
             {
+                Access.Leave(visitor);
                 _input.EndSession(ssl);
                 if (_voiceSessions.TryRemove(ssl, out _)) OnVoiceChanged?.Invoke();
                 StopVideoStream();

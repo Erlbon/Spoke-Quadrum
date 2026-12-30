@@ -51,6 +51,14 @@ or the arrow keys, and press **Space** or **Enter**. **Esc** takes you back to t
 If the connection stops, the last picture stays and goes dark. Quadrum tries again for 2 minutes. Press
 **Reconnect now** to try at once, or **Stop** to give up.
 
+### Wait to be let in
+
+In a `quadrum` session, the person at the other computer may have to let you in after you type the PIN. If nobody does so in
+30 seconds, Quadrum tells you. Press **Reconnect now** to ask again. They see the name of your computer and its address.
+
+**View only** in the strip means that they let you look, but not use the mouse and keyboard. They can change this at any
+time. If they end your connection, you need the new PIN from their window to come back.
+
 ### Talk while you help
 
 In a `quadrum` session you can talk with the person at the other computer. The microphone button shows when that computer

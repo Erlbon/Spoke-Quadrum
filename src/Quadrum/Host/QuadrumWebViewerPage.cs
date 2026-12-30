@@ -68,6 +68,7 @@ public static class QuadrumWebViewerPage
   .card p { margin: 0 0 12px; font-size: 12px; color: var(--subtext); }
   .card input { width: 100%; padding: 7px 9px; margin-bottom: 10px; font-size: 14px; font-family: Consolas, monospace; border: 1px solid var(--btn-edge); background: #fff; color: #111; }
   .card .err { color: var(--danger); font-size: 12px; min-height: 16px; margin-bottom: 8px; }
+  .card .err.wait { color: var(--subtext); }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -95,7 +96,7 @@ public static class QuadrumWebViewerPage
         <p>Enter the access PIN that the other computer shows. The PIN is not stored.</p>
         <input id="pinInput" type="password" autocomplete="off" placeholder="Access PIN" required />
         <div id="errBox" class="err"></div>
-        <button type="submit">Connect</button>
+        <button id="connectBtn" type="submit">Connect</button>
       </form>
     </div>
   </div>
@@ -174,8 +175,16 @@ public static class QuadrumWebViewerPage
   const loginForm = document.getElementById('loginForm');
   const pinInput = document.getElementById('pinInput');
   const errBox = document.getElementById('errBox');
+  const connectBtn = document.getElementById('connectBtn');
 
-  let ws = null, decoder = null, configured = false, remoteW = 0, remoteH = 0, frames = 0, activeWin = 0;
+  let ws = null, decoder = null, configured = false, remoteW = 0, remoteH = 0, frames = 0, activeWin = 0, viewOnly = false;
+
+  function showMessage(text, waiting) { errBox.textContent = text; errBox.classList.toggle('wait', !!waiting); }
+  function setViewOnly(value) {
+    viewOnly = value;
+    cadBtn.disabled = value;
+    metaEl.textContent = value ? 'View only' : 'You can control this PC';
+  }
 
   function sendJson(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
@@ -195,7 +204,7 @@ public static class QuadrumWebViewerPage
         ctx.drawImage(frame, 0, 0);
         frame.close();
         frames++;
-        metaEl.textContent = `${remoteW}×${remoteH} · ${frames} frames`;
+        metaEl.textContent = `${viewOnly ? 'View only · ' : ''}${remoteW}×${remoteH} · ${frames} frames`;
       },
       error: e => { metaEl.textContent = 'Decode error: ' + e.message; }
     });
@@ -219,7 +228,8 @@ public static class QuadrumWebViewerPage
   }
 
   function connect(pin) {
-    errBox.textContent = '';
+    showMessage('');
+    connectBtn.disabled = true;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`);
     ws.binaryType = 'arraybuffer';
@@ -230,11 +240,18 @@ public static class QuadrumWebViewerPage
         titleEl.textContent = msg.hostName || 'Spoke-Quadrum';
         const proof = hmacSha256Hex(pin, `${msg.nonce}|web`);
         sendJson({ type: 'auth', pinProof: proof });
+      } else if (msg.type === 'asking') {
+        showMessage(`Waiting for someone at ${msg.hostName} to let you in…`, true);
+      } else if (msg.type === 'access') {
+        setViewOnly(msg.viewOnly);
+      } else if (msg.type === 'ended') {
+        showMessage(msg.reason);
       } else if (msg.type === 'auth_ack') {
-        if (!msg.accepted) { errBox.textContent = msg.reason || 'Authentication failed'; ws.close(); return; }
+        if (!msg.accepted) { showMessage(msg.reason || 'Authentication failed'); ws.close(); return; }
+        showMessage('');
         loginOverlay.classList.add('hidden');
         dot.classList.add('ok');
-        appSelect.disabled = false; cadBtn.disabled = false; discBtn.disabled = false;
+        appSelect.disabled = false; discBtn.disabled = false; setViewOnly(msg.viewOnly);
         frames = 0; resetDecoder();
         sendJson({ type: 'list_windows' });
         sendJson({ type: 'start_stream', windowId: 0, fps: 30, preferHevc: false, audioEnabled: false });
@@ -252,6 +269,7 @@ public static class QuadrumWebViewerPage
       }
     };
     ws.onclose = () => {
+      connectBtn.disabled = false;
       dot.classList.remove('ok');
       appSelect.disabled = true; cadBtn.disabled = true; discBtn.disabled = true;
       loginOverlay.classList.remove('hidden');

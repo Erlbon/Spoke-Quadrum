@@ -53,7 +53,7 @@ public sealed class HostConnectionTests
     public async Task BrowserViewer_AnswersCtrlAltDel()
     {
         using var certificate = QuadrumTlsIdentity.LoadOrCreateHostCertificate(configDir: null);
-        using var server = new QuadrumWebViewerServer(IPAddress.Loopback, port: 0, certificate, Pin);
+        using var server = new QuadrumWebViewerServer(IPAddress.Loopback, port: 0, certificate, new HostAccess(Pin));
         server.Start();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var ws = new ClientWebSocket();

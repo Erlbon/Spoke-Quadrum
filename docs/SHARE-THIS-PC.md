@@ -7,21 +7,22 @@ Windows service.
 
 ## What the other person can see and do
 
-A person who has the access PIN can:
+A person who has the access PIN, and whom you let in, can:
 
 - see your main screen, or any one of your open windows;
 - read the titles of all your open windows and the names of their programs;
-- use your mouse and keyboard, and type text;
+- use your mouse and keyboard, and type text, unless you let them only look;
 - hear the sound of your PC (not in a browser);
 - talk to you, and hear you while your microphone is on (not in a browser);
-- change the size of your windows.
+- change the size of your windows, unless you let them only look.
 
 With the mouse and keyboard they can do almost all that you can do: open files, delete them, and send messages in your
 name. Quadrum sends no files and does not share your clipboard, but programs on your PC can.
 
 > [!WARNING]
-> Give the PIN only to a person that you trust, and stay at your PC. Quadrum does not ask you before someone connects, and
-> more than one person can connect. To end the access, press **Stop sharing**. Quadrum cannot undo what they did.
+> Give the PIN only to a person that you trust, and stay at your PC. More than one person can connect. To end the access,
+> press **Stop sharing**. Quadrum cannot undo what they did. The
+> [service](#share-all-the-time-with-a-windows-service) never asks you before someone connects, and always gives control.
 
 ## Share while a window is open
 
@@ -38,7 +39,32 @@ Each time you start sharing, Quadrum makes a new PIN of 12 characters. An old PI
 
 After 5 wrong PINs, Quadrum refuses that address for 30 seconds. The time doubles after each 5 more, up to 15 minutes.
 
-The window shows who connected last. It does not show who is still connected.
+### Decide who gets in
+
+When someone has typed the right PIN, Quadrum asks you: **Let them look**, **Let them control** or **Refuse**. If you do not
+answer in 30 seconds, it refuses. It asks again when a lost connection comes back.
+
+The question shows the name and the address of the other computer. The other computer chooses its own name, so the name is
+no proof of who it is. A browser has no name.
+
+Turn off **Ask me first when someone wants in** when you leave your PC and will connect to it yourself. The PIN is then
+enough, and gives control. The tick is on again each time you start sharing.
+
+A Quadrum up to version 0.1.9.2 on the other computer waits only 10 seconds for your answer.
+
+### See who is connected, and end it
+
+**Connected now** in the window shows each person, their address and since when.
+
+- **Look** or **Control** shows what the person can do. Press it to change this at any time.
+- **Disconnect** ends the connection of that person. Quadrum then makes a new PIN, which they need to come back. The others
+  stay connected, but they also need the new PIN if they lose their connection.
+
+While someone is connected, a small sign at the top of your screen says who sees it. Drag it aside if it is in your way.
+**Stop** on the sign ends the sharing for everyone.
+
+Only you can answer the question, turn off the tick, or give more control. Quadrum refuses these clicks and keys from a
+person who controls your PC through it. But they could still do it with another program on your PC.
 
 This way of sharing cannot show or control the lock screen, administrator questions (UAC), or programs that run as
 administrator. Windows accepts Ctrl+Alt+Del only from the service, so it does not work here. If the other person sends it,
@@ -106,7 +132,7 @@ The other person then needs no Quadrum.
 > Do not continue in the browser if the fingerprint is different. Another computer can then be between you, and it can take
 > over the session. If this occurs, press **Stop sharing** and start again: you then get a new PIN.
 
-The browser shows the screen and controls the PC, but plays no sound. The option `--web-port <port>` also turns the
+The browser shows the screen and, if you allow it, controls the PC. It plays no sound. The option `--web-port <port>` also turns the
 browser viewer on, with the port that you choose.
 
 ## Share all the time, with a Windows service

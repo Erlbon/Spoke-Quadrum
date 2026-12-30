@@ -120,6 +120,20 @@
                                        FontSize="11"
                                        FontWeight="SemiBold" />
                         </ui:CutBorder>
+                        <ui:CutBorder x:Name="ViewOnlyBadge"
+                                CornerRadius="3"
+                                Visibility="Collapsed"
+                                Background="{DynamicResource QuadrumBadgeBg}"
+                                Padding="6,1"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                ToolTip="The person at the other computer lets you look, but not use the mouse and keyboard">
+                            <TextBlock Text="View only"
+                                       Foreground="{DynamicResource QuadrumAccent}"
+                                       FontFamily="{DynamicResource QuadrumSmallFont}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold" />
+                        </ui:CutBorder>
                         <TextBlock x:Name="ProtocolTagText"
                                    Text="VNC"
                                    Foreground="{DynamicResource QuadrumSubtext}"

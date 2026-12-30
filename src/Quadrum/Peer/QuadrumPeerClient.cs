@@ -17,6 +17,7 @@ namespace Quadrum.Peer;
 public sealed class QuadrumPeerClient : IDisposable
 {
     private static readonly TimeSpan StepTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan LetInTime = TimeSpan.FromSeconds(45); // the other PC refuses by itself after 30
 
     private readonly TrustedHostStore _trustStore;
     private readonly VideoDisplayRenderer _renderer;
@@ -44,7 +45,17 @@ public sealed class QuadrumPeerClient : IDisposable
     public event Action? VoiceChanged;
     public event Action? MicrophoneFailed;
 
+    /// <summary>The person at the other PC lets this viewer look, but not use the mouse and keyboard.</summary>
+    public bool ViewOnly { get; private set; }
+    public event Action? AccessChanged;
+
+    /// <summary>The PIN is right, and the person at the other PC is asked now.</summary>
+    public event Action? WaitingToBeLetIn;
+
     public event Action<string>? Disconnected;
+
+    /// <summary>The person at the other PC ended it, so trying again by itself is of no use. The text says so.</summary>
+    public event Action<string>? EndedByHost;
 
     /// <summary>The host did not pass on a shortcut. The text says why.</summary>
     public event Action<string>? ShortcutRefused;
@@ -157,23 +168,34 @@ public sealed class QuadrumPeerClient : IDisposable
                 Type = "auth",
                 PinProof = proof,
                 Voice = true,
+                HostName = Environment.MachineName,
             }, step).ConfigureAwait(false);
 
-            var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false);
-            if (ackFrame == null || ackFrame.Value.Kind != QuadrumFrameKind.Control)
+            async Task<ControlMessage?> ReadAnswerAsync() =>
+                await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false) is { Kind: QuadrumFrameKind.Control } frame
+                    ? QuadrumFraming.DecodeControl(frame.Payload)
+                    : null;
+            var ack = await ReadAnswerAsync().ConfigureAwait(false);
+            if (ack?.Type == "asking")
+            {
+                stepCts.CancelAfter(LetInTime);
+                WaitingToBeLetIn?.Invoke();
+                ack = await ReadAnswerAsync().ConfigureAwait(false);
+            }
+            if (ack == null)
             {
                 CloseConnection();
                 return (false, "Host closed during authentication.", true);
             }
-            var ack = QuadrumFraming.DecodeControl(ackFrame.Value.Payload);
-            if (ack == null || ack.Type != "auth_ack" || !ack.Accepted)
+            if (ack.Type != "auth_ack" || !ack.Accepted)
             {
                 CloseConnection();
-                return (false, ack?.Reason ?? "Authentication rejected.", false);
+                return (false, ack.Reason ?? "Authentication rejected.", false);
             }
 
             RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
             SetVoiceState(canTalk: ack.Voice, otherTalks: false);
+            SetViewOnly(ack.ViewOnly);
             _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
             return (true, null, true);
         }
@@ -244,9 +266,15 @@ public sealed class QuadrumPeerClient : IDisposable
         VoiceChanged?.Invoke();
     }
 
+    private void SetViewOnly(bool viewOnly)
+    {
+        ViewOnly = viewOnly;
+        AccessChanged?.Invoke();
+    }
+
     /// <summary>Sends a mouse event at a pixel of the received picture, which can be smaller than the host's screen.</summary>
     public void SendMouse(string action, int x, int y, int pictureWidth, int pictureHeight, int button = 0, int wheelDelta = 0) =>
-        SendControlFireAndForget(new ControlMessage
+        SendInput(new ControlMessage
         {
             Type = "mouse",
             WindowId = ActiveWindowId,
@@ -263,7 +291,7 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         if (isDown) _heldKeys.Add(vk);
         else _heldKeys.Remove(vk);
-        SendControlFireAndForget(new ControlMessage
+        SendInput(new ControlMessage
         {
             Type = "key",
             WindowId = ActiveWindowId,
@@ -278,19 +306,24 @@ public sealed class QuadrumPeerClient : IDisposable
     }
 
     public void SendText(string text) =>
-        SendControlFireAndForget(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });
+        SendInput(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });
 
     public void SendResize(int width, int height) =>
-        SendControlFireAndForget(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
+        SendInput(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
 
     public void SendShortcut(RemoteShortcut shortcut)
     {
         if (shortcut == RemoteShortcut.CtrlAltDel) _awaitsCtrlAltDel = true;
-        SendControlFireAndForget(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
+        SendInput(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
     }
 
     public void RequestKeyframe() =>
         SendControlFireAndForget(new ControlMessage { Type = "request_keyframe", WindowId = ActiveWindowId });
+
+    private void SendInput(ControlMessage msg)
+    {
+        if (!ViewOnly) SendControlFireAndForget(msg);
+    }
 
     private void SendControlFireAndForget(ControlMessage msg)
     {
@@ -326,6 +359,14 @@ public sealed class QuadrumPeerClient : IDisposable
                             _pendingWindowList?.TrySetResult(msg.Windows ?? []);
                         else if (msg?.Type == "talk" && CanTalk)
                             SetVoiceState(canTalk: true, msg.Talking);
+                        else if (msg?.Type == "access")
+                            SetViewOnly(msg.ViewOnly);
+                        else if (msg?.Type == "ended")
+                        {
+                            if (ReferenceEquals(_ssl, ssl)) EndVoice();
+                            EndedByHost?.Invoke(msg.Reason ?? "The person at the other computer ended your connection.");
+                            return;
+                        }
                         else if (msg?.Type == "shortcut_refused" && _awaitsCtrlAltDel && !string.IsNullOrWhiteSpace(msg.Reason))
                         {
                             _awaitsCtrlAltDel = false;

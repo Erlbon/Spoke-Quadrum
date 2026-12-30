@@ -404,6 +404,14 @@ public partial class ViewerWindow : Window
         _quadrumClient = new QuadrumPeerClient(trustStore, _videoRenderer);
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
             MessageDialog.Show(this, reason));
+        _quadrumClient.AccessChanged += () => Dispatcher.BeginInvoke(ShowAccess);
+        _quadrumClient.WaitingToBeLetIn += () => Dispatcher.BeginInvoke(() =>
+            PlaceholderText.Text = ReconnectText.Text = $"Waiting for someone at {_options.DisplayTitle} to let you in…");
+        _quadrumClient.EndedByHost += reason =>
+        {
+            _quadrumSessionPin = null; // it no longer works
+            ShowQuadrumFailed(reason);
+        };
         _quadrumClient.VoiceChanged += () => Dispatcher.BeginInvoke(OnVoiceChanged);
         _quadrumClient.MicrophoneFailed += () => Dispatcher.BeginInvoke(() =>
         {
@@ -418,6 +426,12 @@ public partial class ViewerWindow : Window
 
         _quadrumCts = new CancellationTokenSource();
         _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
+    }
+
+    private void ShowAccess()
+    {
+        ViewOnlyBadge.Visibility = _quadrumClient!.ViewOnly ? Visibility.Visible : Visibility.Collapsed;
+        SendKeysButton.IsEnabled = !_quadrumClient.ViewOnly;
     }
 
     private void OnVoiceChanged()
@@ -540,6 +554,7 @@ public partial class ViewerWindow : Window
         ExitCode = QuadrumExitCodes.ConnectFailed;
         StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumWarnDot");
         RemoteImage.Opacity = 0.45;
+        PlaceholderText.Text = "Not connected";
         ReconnectText.Text = message;
         StopReconnectButton.Visibility = Visibility.Collapsed;
         ReconnectNowButton.Visibility = Visibility.Visible;
@@ -1229,6 +1244,7 @@ public partial class ViewerWindow : Window
             _quadrumCts?.Cancel();
             _quadrumCts?.Dispose();
             _quadrumCts = new CancellationTokenSource();
+            PlaceholderText.Text = $"Connecting to {_options.DisplayTitle}…";
             ReconnectStrip.Visibility = Visibility.Collapsed;
             _ = ConnectQuadrumOnceAsync(isReconnect: false, _quadrumCts.Token);
             return;

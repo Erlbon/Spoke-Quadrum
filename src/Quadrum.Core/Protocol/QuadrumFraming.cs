@@ -38,6 +38,7 @@ public sealed class ControlMessage
     public bool MuteHost { get; set; }
     public bool Voice { get; set; }          // "auth", "auth_ack": this side can talk and be talked to
     public bool Talking { get; set; }        // "talk": this side's microphone is on
+    public bool ViewOnly { get; set; }       // "auth_ack", "access": the host takes no mouse or keyboard from this viewer
 
     public int X { get; set; }
     public int Y { get; set; }

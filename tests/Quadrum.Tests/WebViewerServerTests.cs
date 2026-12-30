@@ -40,7 +40,7 @@ public sealed class WebViewerServerTests
             IPAddress.Loopback,
             port: 0,
             certificate,
-            pin: "519283",
+            new HostAccess("519283"),
             hostName: "Web-Test",
             syntheticFrameGenerator: PaintFrame);
         server.Start();
