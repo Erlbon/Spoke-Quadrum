@@ -59,7 +59,7 @@ In full screen, the strip goes away. To see it, move the mouse to the top edge o
 
 - [Connect to another computer](docs/CONNECT.md): all kinds of session, how to trust a computer, passwords, and what the
   other computer gets from yours.
-- [Share this PC](docs/SHARE-THIS-PC.md): let someone with the PIN see and control your PC. Read its warnings first.
+- [Share this PC](docs/SHARE-THIS-PC.md): reach your own PC with your Windows password, or let someone in. Read its warnings first.
 - [Quadrum for developers](docs/DEVELOPING.md): the build, the tests and the design.
 
 ## Help

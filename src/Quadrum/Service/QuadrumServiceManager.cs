@@ -390,7 +390,7 @@ public static class QuadrumServiceManager
         else key.SetValue(SasPolicyValue, previous.Value, RegistryValueKind.DWord);
     }
 
-    /// <summary>Puts the policy back and deletes the PIN, certificate and logs.</summary>
+    /// <summary>Puts the policy back and deletes the certificate and logs.</summary>
     private static bool RemoveServiceTraces(out string? errorMessage)
     {
         errorMessage = null;

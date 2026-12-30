@@ -17,6 +17,7 @@ namespace Quadrum.Peer;
 public sealed class QuadrumPeerClient : IDisposable
 {
     private static readonly TimeSpan StepTime = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan LetInMargin = TimeSpan.FromSeconds(15); // on top of the time that the other PC gives its person
 
     private readonly TrustedHostStore _trustStore;
     private readonly VideoDisplayRenderer _renderer;
@@ -44,7 +45,23 @@ public sealed class QuadrumPeerClient : IDisposable
     public event Action? VoiceChanged;
     public event Action? MicrophoneFailed;
 
+    /// <summary>The person at the other PC lets this viewer look, but not use the mouse and keyboard.</summary>
+    public bool ViewOnly { get; private set; }
+    public event Action? AccessChanged;
+
+    /// <summary>The person at the other PC is asked now, for so many seconds. True: this viewer gets control when nobody answers.</summary>
+    public event Action<int, bool>? WaitingToBeLetIn;
+
+    /// <summary>
+    /// Asks for a Windows user of the other PC. The argument tells whether a person there can be asked instead.
+    /// Null: the user cancelled.
+    /// </summary>
+    public Func<bool, SignInChoice?> AskSignIn { get; set; } = _ => new SignInChoice(Account: null);
+
     public event Action<string>? Disconnected;
+
+    /// <summary>The person at the other PC ended it, so trying again by itself is of no use. The text says so.</summary>
+    public event Action<string>? EndedByHost;
 
     /// <summary>The host did not pass on a shortcut. The text says why.</summary>
     public event Action<string>? ShortcutRefused;
@@ -143,37 +160,78 @@ public sealed class QuadrumPeerClient : IDisposable
             }
 
             stepCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            string? pin = promptPin();
-            if (string.IsNullOrEmpty(pin))
+            string? proof = null;
+            string? token = null;
+            NegotiateAuthentication? account = null;
+            if (challenge.SignIn)
             {
-                CloseConnection();
-                return (false, "Access PIN cancelled.", false);
+                if (AskSignIn(challenge.CanAsk) is not { } choice)
+                {
+                    CloseConnection();
+                    return (false, "Signing in was cancelled.", false);
+                }
+                if (choice.Account != null)
+                {
+                    account = WindowsSignIn.Prove(_ssl, choice.Account);
+                    token = account.GetOutgoingBlob((string?)null, out _);
+                }
+            }
+            else // up to 0.1.9.2
+            {
+                string? pin = promptPin();
+                if (string.IsNullOrEmpty(pin))
+                {
+                    CloseConnection();
+                    return (false, "Access PIN cancelled.", false);
+                }
+                proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
             }
 
+            using var signIn = account;
             stepCts.CancelAfter(StepTime);
-            string proof = QuadrumTlsIdentity.ComputePinProof(pin, challenge.Nonce, presentedFp);
             await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
             {
                 Type = "auth",
                 PinProof = proof,
+                Token = token,
                 Voice = true,
+                HostName = Environment.MachineName,
             }, step).ConfigureAwait(false);
 
-            var ackFrame = await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false);
-            if (ackFrame == null || ackFrame.Value.Kind != QuadrumFrameKind.Control)
+            async Task<ControlMessage?> ReadAnswerAsync() =>
+                await QuadrumFraming.ReadFrameAsync(_ssl, step).ConfigureAwait(false) is { Kind: QuadrumFrameKind.Control } frame
+                    ? QuadrumFraming.DecodeControl(frame.Payload)
+                    : null;
+            var ack = await ReadAnswerAsync().ConfigureAwait(false);
+            while (ack is { Type: "auth_token" } && signIn != null)
+            {
+                await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
+                {
+                    Type = "auth_token",
+                    Token = signIn.GetOutgoingBlob(ack.Token, out _),
+                }, step).ConfigureAwait(false);
+                ack = await ReadAnswerAsync().ConfigureAwait(false);
+            }
+            if (ack?.Type == "asking")
+            {
+                stepCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(ack.Seconds, 0, 60)) + LetInMargin);
+                WaitingToBeLetIn?.Invoke(ack.Seconds, ack.GetsControl);
+                ack = await ReadAnswerAsync().ConfigureAwait(false);
+            }
+            if (ack == null)
             {
                 CloseConnection();
                 return (false, "Host closed during authentication.", true);
             }
-            var ack = QuadrumFraming.DecodeControl(ackFrame.Value.Payload);
-            if (ack == null || ack.Type != "auth_ack" || !ack.Accepted)
+            if (ack.Type != "auth_ack" || !ack.Accepted)
             {
                 CloseConnection();
-                return (false, ack?.Reason ?? "Authentication rejected.", false);
+                return (false, ack.Reason ?? "Authentication rejected.", false);
             }
 
             RemoteHostName = string.IsNullOrWhiteSpace(ack.HostName) ? host : ack.HostName;
             SetVoiceState(canTalk: ack.Voice, otherTalks: false);
+            SetViewOnly(ack.ViewOnly);
             _readTask = Task.Run(() => ReadLoopAsync(_ssl, _cts.Token), _cts.Token);
             return (true, null, true);
         }
@@ -244,9 +302,16 @@ public sealed class QuadrumPeerClient : IDisposable
         VoiceChanged?.Invoke();
     }
 
+    private void SetViewOnly(bool viewOnly)
+    {
+        if (ViewOnly == viewOnly) return;
+        ViewOnly = viewOnly;
+        AccessChanged?.Invoke();
+    }
+
     /// <summary>Sends a mouse event at a pixel of the received picture, which can be smaller than the host's screen.</summary>
     public void SendMouse(string action, int x, int y, int pictureWidth, int pictureHeight, int button = 0, int wheelDelta = 0) =>
-        SendControlFireAndForget(new ControlMessage
+        SendInput(new ControlMessage
         {
             Type = "mouse",
             WindowId = ActiveWindowId,
@@ -263,7 +328,7 @@ public sealed class QuadrumPeerClient : IDisposable
     {
         if (isDown) _heldKeys.Add(vk);
         else _heldKeys.Remove(vk);
-        SendControlFireAndForget(new ControlMessage
+        SendInput(new ControlMessage
         {
             Type = "key",
             WindowId = ActiveWindowId,
@@ -278,19 +343,24 @@ public sealed class QuadrumPeerClient : IDisposable
     }
 
     public void SendText(string text) =>
-        SendControlFireAndForget(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });
+        SendInput(new ControlMessage { Type = "text", WindowId = ActiveWindowId, Text = text });
 
     public void SendResize(int width, int height) =>
-        SendControlFireAndForget(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
+        SendInput(new ControlMessage { Type = "resize", WindowId = ActiveWindowId, Width = width, Height = height });
 
     public void SendShortcut(RemoteShortcut shortcut)
     {
         if (shortcut == RemoteShortcut.CtrlAltDel) _awaitsCtrlAltDel = true;
-        SendControlFireAndForget(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
+        SendInput(new ControlMessage { Type = "shortcut", WindowId = ActiveWindowId, Shortcut = shortcut.ToString() });
     }
 
     public void RequestKeyframe() =>
         SendControlFireAndForget(new ControlMessage { Type = "request_keyframe", WindowId = ActiveWindowId });
+
+    private void SendInput(ControlMessage msg)
+    {
+        if (!ViewOnly) SendControlFireAndForget(msg);
+    }
 
     private void SendControlFireAndForget(ControlMessage msg)
     {
@@ -326,6 +396,14 @@ public sealed class QuadrumPeerClient : IDisposable
                             _pendingWindowList?.TrySetResult(msg.Windows ?? []);
                         else if (msg?.Type == "talk" && CanTalk)
                             SetVoiceState(canTalk: true, msg.Talking);
+                        else if (msg?.Type == "access")
+                            SetViewOnly(msg.ViewOnly);
+                        else if (msg?.Type == "ended")
+                        {
+                            if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
+                            EndedByHost?.Invoke(msg.Reason ?? "The person at the other computer ended your connection.");
+                            return;
+                        }
                         else if (msg?.Type == "shortcut_refused" && _awaitsCtrlAltDel && !string.IsNullOrWhiteSpace(msg.Reason))
                         {
                             _awaitsCtrlAltDel = false;
@@ -340,26 +418,27 @@ public sealed class QuadrumPeerClient : IDisposable
         }
         catch (Exception ex)
         {
-            if (ReferenceEquals(_ssl, ssl)) EndVoice();
+            if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
             Disconnected?.Invoke(ex.Message);
             return;
         }
 
-        if (ReferenceEquals(_ssl, ssl)) EndVoice();
+        if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
 
         if (!ct.IsCancellationRequested)
             Disconnected?.Invoke("Connection closed by host.");
     }
 
-    private void EndVoice()
+    private void ResetSessionState()
     {
         _microphone.Set(false);
         SetVoiceState(canTalk: false, otherTalks: false);
+        SetViewOnly(false);
     }
 
     private void CloseConnection()
     {
-        EndVoice();
+        ResetSessionState();
         try { _cts?.Cancel(); } catch { }
         try { _ssl?.Dispose(); } catch { }
         try { _tcp?.Dispose(); } catch { }

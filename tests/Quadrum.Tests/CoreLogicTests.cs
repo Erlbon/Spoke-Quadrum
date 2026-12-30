@@ -353,25 +353,23 @@ public sealed class CoreLogicTests
     }
 
     [Fact]
-    public void ANewPortKeepsThePin()
+    public void ANewPortIsKept()
     {
         string dir = Directory.CreateTempSubdirectory("quadrum-tests-").FullName;
         try
         {
             string path = Path.Combine(dir, "host-config.json");
             Assert.True(QuadrumHostConfigStore.SetPort(path, 40000)); // no file yet
-            QuadrumHostConfigStore.Save(path, new QuadrumHostConfig { HostPin = "my own pin", HostPort = 40000 });
 
             Assert.False(QuadrumHostConfigStore.SetPort(path, 40000));
             Assert.True(QuadrumHostConfigStore.SetPort(path, 40001));
 
             var cfg = QuadrumHostConfigStore.LoadOrCreate(path);
             Assert.Equal(40001, cfg.HostPort);
-            Assert.Equal("my own pin", cfg.HostPin);
 
             using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
                 Assert.ThrowsAny<IOException>(() => QuadrumHostConfigStore.SetPort(path, 40002));
-            Assert.Equal("my own pin", QuadrumHostConfigStore.LoadOrCreate(path).HostPin);
+            Assert.Equal(40001, QuadrumHostConfigStore.LoadOrCreate(path).HostPort);
         }
         finally
         {
@@ -386,13 +384,13 @@ public sealed class CoreLogicTests
         try
         {
             string path = Path.Combine(dir, "host-config.json");
-            const string damaged = """{ "HostPort": 39491 "HostPin": "my-own-pin-123" }""";
+            const string damaged = """{ "HostPort": 39491 "Other": 1 }""";
             File.WriteAllText(path, damaged);
 
             var made = QuadrumHostConfigStore.LoadOrCreate(path);
 
             Assert.Equal(damaged, File.ReadAllText(path + ".bad"));
-            Assert.Equal(made.HostPin, QuadrumHostConfigStore.LoadOrCreate(path).HostPin);
+            Assert.Equal(made.HostPort, QuadrumHostConfigStore.LoadOrCreate(path).HostPort);
         }
         finally
         {

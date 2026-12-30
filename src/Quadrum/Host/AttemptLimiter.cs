@@ -3,10 +3,10 @@ using System.Net;
 namespace Quadrum.Host;
 
 /// <summary>
-/// Limits PIN guesses per remote address, so one computer's wrong guesses never lock out another.
+/// Limits wrong passwords, and questions to the person at this PC, per remote address, so one computer never locks out another.
 /// Every fifth failure locks the address for 30 seconds, doubling each time up to 15 minutes.
 /// </summary>
-internal sealed class PinAttemptLimiter
+internal sealed class AttemptLimiter
 {
     private sealed class Entry
     {
@@ -17,24 +17,24 @@ internal sealed class PinAttemptLimiter
 
     private readonly Dictionary<IPAddress, Entry> _entries = [];
 
-    /// <summary>Runs <paramref name="verify"/> unless the address is locked out. Returns null when it is.</summary>
-    public bool? Check(IPAddress address, DateTimeOffset now, Func<bool> verify)
+    public bool IsLockedOut(IPAddress address, DateTimeOffset now)
     {
-        lock (_entries) // held while verifying, so parallel connections cannot slip past the limit
+        lock (_entries) return _entries.TryGetValue(address, out var entry) && now < entry.LockedUntil;
+    }
+
+    public void Forget(IPAddress address)
+    {
+        lock (_entries) _entries.Remove(address);
+    }
+
+    public void Failed(IPAddress address, DateTimeOffset now)
+    {
+        lock (_entries)
         {
-            _entries.TryGetValue(address, out var entry);
-            if (entry != null && now < entry.LockedUntil) return null;
-
-            if (verify())
-            {
-                _entries.Remove(address);
-                return true;
-            }
-
             foreach (var old in _entries.Where(e => now - e.Value.LastFailure > TimeSpan.FromHours(1)).ToList())
                 _entries.Remove(old.Key);
 
-            if (!_entries.TryGetValue(address, out entry))
+            if (!_entries.TryGetValue(address, out var entry))
                 _entries[address] = entry = new Entry();
             entry.LastFailure = now;
             entry.Failures++;
@@ -43,7 +43,6 @@ internal sealed class PinAttemptLimiter
                 int doublings = Math.Min(entry.Failures / 5 - 1, 5);
                 entry.LockedUntil = now.AddSeconds(Math.Min(30 << doublings, 900));
             }
-            return false;
         }
     }
 }

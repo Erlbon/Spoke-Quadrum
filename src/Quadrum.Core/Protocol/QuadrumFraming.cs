@@ -27,7 +27,12 @@ public sealed class ControlMessage
     public string Type { get; set; } = "";
     public string? HostName { get; set; }
     public string? Nonce { get; set; }
-    public string? PinProof { get; set; }
+    public string? PinProof { get; set; }    // for a host up to 0.1.9.2
+    public bool SignIn { get; set; }         // "challenge": the host takes a Windows user instead of a PIN
+    public bool CanAsk { get; set; }         // "challenge": a person at the host can let the viewer in without a password
+    public string? Token { get; set; }       // "auth", "auth_token": a step of Windows' own sign-in
+    public int Seconds { get; set; }         // "asking": how long the person at the host has to answer
+    public bool GetsControl { get; set; }    // "asking": what happens when nobody answers
     public bool Accepted { get; set; }
     public string? Reason { get; set; }
 
@@ -38,6 +43,7 @@ public sealed class ControlMessage
     public bool MuteHost { get; set; }
     public bool Voice { get; set; }          // "auth", "auth_ack": this side can talk and be talked to
     public bool Talking { get; set; }        // "talk": this side's microphone is on
+    public bool ViewOnly { get; set; }       // "auth_ack", "access": the host takes no mouse or keyboard from this viewer
 
     public int X { get; set; }
     public int Y { get; set; }

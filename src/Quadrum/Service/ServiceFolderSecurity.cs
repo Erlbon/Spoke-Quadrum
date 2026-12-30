@@ -5,7 +5,7 @@ using System.Security.Principal;
 namespace Quadrum.Service;
 
 /// <summary>
-/// Keeps ordinary users out of the folders the SYSTEM service runs from and stores its PIN and key in.
+/// Keeps ordinary users out of the folders the SYSTEM service runs from and stores its key in.
 /// An owner can always give themselves access again, so ownership counts as much as the access list.
 /// </summary>
 internal static class ServiceFolderSecurity

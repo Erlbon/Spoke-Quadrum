@@ -21,7 +21,7 @@ public static class QuadrumServiceHostWorker
         var cfg = QuadrumHostConfigStore.LoadOrCreate(Path.Combine(cfgDir, "host-config.json"));
         int port = options.Port is >= 1 and <= 65535 ? options.Port : cfg.HostPort;
 
-        using var host = new QuadrumHostServer(IPAddress.Any, port, cfg.HostPin, cfgDir)
+        using var host = new QuadrumHostServer(IPAddress.Any, port, cfgDir)
         {
             OnRequestSas = () =>
             {

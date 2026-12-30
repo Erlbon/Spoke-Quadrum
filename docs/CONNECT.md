@@ -51,6 +51,23 @@ or the arrow keys, and press **Space** or **Enter**. **Esc** takes you back to t
 If the connection stops, the last picture stays and goes dark. Quadrum tries again for 2 minutes. Press
 **Reconnect now** to try at once, or **Stop** to give up.
 
+### Sign in, or ask to be let in
+
+In a `quadrum` session, Quadrum asks for a user name and password of the other computer.
+
+- **Connect** signs you in with them, as when you sit at that computer. If someone is there, they are told and can say no. You see
+  the seconds count down, and get control after 5 seconds if nobody presses anything.
+- **Ask to be let in** needs no password. Someone at the other computer has 30 seconds to let you in, and you see them count
+  down. This button is not there when the computer is shared by its Windows service, because nobody is asked then.
+
+If you do not get in, Quadrum tells you why. Press **Reconnect now** to try again. The person there sees the name of your
+computer and its address.
+
+**View only** in the strip means that they let you look, but not use the mouse and keyboard. They can change this at any
+time. If they end your connection, they have to let you in again before you can come back.
+
+If the other computer has Quadrum 0.1.9.2 or older, Quadrum asks for the PIN from its window instead.
+
 ### Talk while you help
 
 In a `quadrum` session you can talk with the person at the other computer. The microphone button shows when that computer
@@ -75,8 +92,8 @@ fingerprint in its host window.
 
 > [!WARNING]
 > Compare the two fingerprints before you press **Trust this computer**. If they are not the same, press **Cancel**: another
-> computer can be between you and the right one. It can then show you a false screen and read what you type. The PIN does
-> not protect you against this.
+> computer can be between you and the right one. It can then show you a false screen and read what you type. The sign-in
+> does not protect you against this.
 
 Quadrum saves your answer in the file `trusted-hosts.json`. It then connects without this question.
 
@@ -106,7 +123,7 @@ in the folder `.ssh` of your user profile.
 
 | Session | What happens to the password |
 |---|---|
-| VNC password, Quadrum PIN | Quadrum asks for it and keeps it in memory for the session. It does not save it |
+| VNC password, Quadrum password | Quadrum asks for it and keeps it in memory for the session. It does not save it |
 | RDP | Quadrum asks for it in the password window of Windows. If you tick "Remember me", Windows keeps it in its Credential Manager, under a name that starts with `Spoke-Quadrum:`. If the other computer refuses it, Quadrum removes it and asks again |
 | SSH | `ssh.exe` asks for it in the terminal. Quadrum does not save it |
 

@@ -64,11 +64,12 @@ public sealed class VoiceTests
         var dir = Directory.CreateTempSubdirectory("quadrum-test-voice-");
         try
         {
-            using var server = new QuadrumHostServer(IPAddress.Loopback, port: 0, pin: "made-up", configDir: dir.FullName) { OffersVoice = offersVoice };
+            using var server = new QuadrumHostServer(IPAddress.Loopback, port: 0, configDir: dir.FullName) { OffersVoice = offersVoice };
+            server.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Control);
             server.Start();
             using var renderer = new VideoDisplayRenderer(dispatcher: null);
             using var client = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(dir.FullName, "client")), renderer);
-            var (ok, err, _) = await client.ConnectAsync("127.0.0.1", server.BoundPort, _ => true, () => "made-up");
+            var (ok, err, _) = await client.ConnectAsync("127.0.0.1", server.BoundPort, _ => true, () => null);
             Assert.True(ok, err);
             Assert.Equal(offersVoice, client.CanTalk);
 
