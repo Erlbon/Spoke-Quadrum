@@ -101,6 +101,40 @@ public sealed class VncTests
         await dropped.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Driver_SharesTheClipboardOnlyWhenItIsTicked(bool ticked)
+    {
+        using var server = new SmallVncServer(refusals: 0);
+        using var ui = new UiThread();
+        using var target = new VncRenderTarget(ui.Dispatcher);
+        var options = new SessionLaunchOptions { Host = "127.0.0.1", Port = server.Port };
+        options.Devices.VncClipboard = ticked;
+        using var driver = new VncSessionDriver(options, target, ui.Dispatcher, _ => "made-up");
+        var received = new BlockingCollection<string>();
+        driver.ClipboardReceived += received.Add;
+        var connected = new TaskCompletionSource();
+        driver.Connected += _ => connected.TrySetResult();
+        driver.Start();
+        await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(SpinWait.SpinUntil(() => driver.SendsKeyPositions, 10_000), "The server's key position support was not noticed.");
+
+        driver.SendClipboard("blåbær" + Environment.NewLine + "2"); // the server sends it back, and then a text of its own
+        if (ticked)
+        {
+            Assert.Equal([6, 0, 0, 0, 0, 0, 0, 8, (byte)'b', (byte)'l', 0xE5, (byte)'b', 0xE6, (byte)'r', 10, (byte)'2'], await server.CutText.WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.True(received.TryTake(out string? text, 10_000));
+            Assert.Equal("ø" + Environment.NewLine, text);
+        }
+        else
+        {
+            driver.SendKey((KeySymbol)'x', 1, true); // comes after it
+            await server.KeyMessage.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(server.CutText.IsCompleted);
+        }
+    }
+
     [Fact]
     public async Task Driver_EndsWhenThePasswordPromptIsCancelled()
     {
@@ -178,12 +212,14 @@ public sealed class VncTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly TaskCompletionSource<byte[]> _keyMessage = new();
+        private readonly TaskCompletionSource<byte[]> _cutText = new();
         private readonly TaskCompletionSource _clientLeft = new();
         private int _refusals;
         private volatile TcpClient? _current;
 
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
         public Task<byte[]> KeyMessage => _keyMessage.Task;
+        public Task<byte[]> CutText => _cutText.Task;
         public Task ClientLeft => _clientLeft.Task;
 
         public SmallVncServer(int refusals)
@@ -236,6 +272,13 @@ public sealed class VncTests
                     case 3: Read(9); break;
                     case 4: Read(7); break;
                     case 5: Read(5); break;
+                    case 6:
+                        byte[] head = Read(7);
+                        byte[] text = Read(BinaryPrimitives.ReadInt32BigEndian(head.AsSpan(3)));
+                        s.Write([3, .. head, .. text]);
+                        s.Write([3, 0, 0, 0, 0, 0, 0, 2, 0xF8, 10]);
+                        _cutText.TrySetResult([type, .. head, .. text]);
+                        break;
                     case 255: _keyMessage.TrySetResult([type, .. Read(11)]); break;
                     default: throw new IOException($"Unexpected message {type}");
                 }

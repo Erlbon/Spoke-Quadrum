@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -95,6 +97,57 @@ public sealed class HostAccessTests : IDisposable
         for (int i = 0; i < 5; i++) Assert.Contains("not right", (await ConnectAsync(viewer, host)).Error);
         Assert.Contains("Too many", (await ConnectAsync(viewer, host)).Error);
         Assert.Null(asked);
+    }
+
+    /// <summary>Who may only look gets nothing of the clipboard, and nobody gets back what they sent.</summary>
+    [Fact]
+    public async Task The_clipboard_goes_both_ways_between_those_who_control_and_stops_when_it_is_switched_off()
+    {
+        using var host = StartHost(VisitorAccess.Control);
+        host.SharesClipboard = true;
+        var atHost = new BlockingCollection<ClipboardContent>();
+        host.OnClipboard = atHost.Add;
+        var picture = new ClipboardContent(ClipboardContent.Picture, RandomNumberGenerator.GetBytes(300_000), Secret: true);
+        var text = new ClipboardContent(ClipboardContent.Text, "blåbær"u8.ToArray(), Secret: false);
+
+        var got = new[] { new BlockingCollection<ClipboardContent>(), new BlockingCollection<ClipboardContent>(), new BlockingCollection<ClipboardContent>() };
+        var viewers = got.Select(list =>
+        {
+            var viewer = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(_dir.FullName, "viewer")), _renderer) { SharesClipboard = true };
+            viewer.ClipboardReceived += list.Add;
+            return viewer;
+        }).ToArray();
+        try
+        {
+            await ConnectAsync(viewers[0], host);
+            await ConnectAsync(viewers[1], host);
+            host.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Look);
+            await ConnectAsync(viewers[2], host);
+            Assert.Equal([true, true, false], viewers.Select(v => v.ClipboardOpen));
+
+            viewers[0].SendClipboard(picture);
+            foreach (var arrived in new[] { atHost, got[1] })
+            {
+                Assert.True(arrived.TryTake(out var content, 5000));
+                Assert.Equal(picture.Data, content!.Data);
+                Assert.True(content.Secret);
+            }
+            host.SendClipboard(text);
+            foreach (var arrived in new[] { got[0], got[1] })
+            {
+                Assert.True(arrived.TryTake(out var content, 5000));
+                Assert.Equal(text.Data, content!.Data); // for the first viewer: not its own picture
+            }
+
+            host.SharesClipboard = false;
+            Assert.True(SpinWait.SpinUntil(() => !viewers[0].ClipboardOpen, 5000));
+            Assert.False(host.SomeoneTakesClipboard);
+            Assert.Empty(got[2]);
+        }
+        finally
+        {
+            foreach (var viewer in viewers) viewer.Dispose();
+        }
     }
 
     [Fact]

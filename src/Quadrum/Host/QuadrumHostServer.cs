@@ -56,6 +56,32 @@ public sealed class QuadrumHostServer : IDisposable
     public Action? OnVoiceChanged { get; set; }
     public Action? OnMicrophoneFailed { get; set; }
 
+    /// <summary>What someone who controls this PC copied on theirs.</summary>
+    public Action<ClipboardContent>? OnClipboard { get; set; }
+
+    /// <summary>The clipboard of this PC and of those who control it are one (card 4440A).</summary>
+    public bool SharesClipboard
+    {
+        get => _sharesClipboard;
+        set
+        {
+            _sharesClipboard = value;
+            foreach (var visitor in Access.Visitors) visitor.TellClipboard(value);
+        }
+    }
+
+    private volatile bool _sharesClipboard;
+
+    public bool SomeoneTakesClipboard => ClipboardTakers().Any();
+
+    public void SendClipboard(ClipboardContent content)
+    {
+        foreach (var visitor in ClipboardTakers()) _ = visitor.Clipboard!.SendAsync(content);
+    }
+
+    private IEnumerable<HostVisitor> ClipboardTakers() =>
+        _sharesClipboard ? Access.Visitors.Where(v => v.CanControl && v.Clipboard != null) : [];
+
     private sealed class VoiceSession(Action<EncodedAudioPacket> send, Action<bool> tellTalking)
     {
         public volatile bool Talks;
@@ -219,6 +245,7 @@ public sealed class QuadrumHostServer : IDisposable
                 Reason = access == VisitorAccess.Refused ? $"Nobody at {_hostName} let you in." : null,
                 HostName = _hostName,
                 Voice = OffersVoice,
+                Clipboard = SharesClipboard,
                 ViewOnly = access == VisitorAccess.Look,
             }, ct).ConfigureAwait(false);
             if (access == VisitorAccess.Refused) return;
@@ -247,7 +274,12 @@ public sealed class QuadrumHostServer : IDisposable
                 canControl: access == VisitorAccess.Control,
                 send: message => QuadrumFraming.WriteControlAsync(ssl, writeLock, message, ct),
                 letGoOfInput: () => _input.EndSession(ssl),
-                end: tcp.Dispose);
+                end: tcp.Dispose)
+            {
+                Clipboard = auth.Clipboard
+                    ? new ClipboardLane(piece => QuadrumFraming.WriteFrameAsync(ssl, writeLock, QuadrumFrameKind.Clipboard, piece, ct))
+                    : null,
+            };
 
             void StopVideoStream()
             {
@@ -277,6 +309,12 @@ public sealed class QuadrumHostServer : IDisposable
                     {
                         Volatile.Write(ref _lastVoiceMs, Environment.TickCount64);
                         voicePlayer.Submit(QuadrumFraming.DecodeAudio(frame.Value.Payload));
+                    }
+                    if (frame.Value.Kind == QuadrumFrameKind.Clipboard && SharesClipboard && visitor.CanControl
+                        && visitor.Clipboard?.Receive(frame.Value.Payload) is { } copied)
+                    {
+                        OnClipboard?.Invoke(copied);
+                        foreach (var other in ClipboardTakers().Where(v => v != visitor)) _ = other.Clipboard!.SendAsync(copied);
                     }
                     if (frame.Value.Kind != QuadrumFrameKind.Control) continue;
                     var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);

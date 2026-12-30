@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using Quadrum.Core;
 using Quadrum.Host;
+using Quadrum.Win32;
 
 namespace Quadrum.Service;
 
@@ -35,7 +36,10 @@ public static class QuadrumServiceHostWorker
                 }
             },
             OnStatus = msg => QuadrumServiceConstants.AppendLog($"[HOST] {msg}"),
+            SharesClipboard = true,
         };
+        using var clipboard = new WindowsClipboard(() => host.SomeoneTakesClipboard, host.SendClipboard);
+        host.OnClipboard = clipboard.Put;
 
         try
         {

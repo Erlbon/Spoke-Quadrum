@@ -11,6 +11,7 @@ public static class QuadrumFrameKind
     public const byte Video = 0x02;
     public const byte Audio = 0x03;
     public const byte Voice = 0x04;          // a microphone, both ways; laid out as Audio
+    public const byte Clipboard = 0x05;      // both ways; laid out by ClipboardLane
 }
 
 public sealed class RemoteWindowSummary
@@ -42,6 +43,7 @@ public sealed class ControlMessage
     public bool AudioEnabled { get; set; }
     public bool MuteHost { get; set; }
     public bool Voice { get; set; }          // "auth", "auth_ack": this side can talk and be talked to
+    public bool Clipboard { get; set; }      // "auth", "auth_ack", "clipboard": this side shares its clipboard
     public bool Talking { get; set; }        // "talk": this side's microphone is on
     public bool ViewOnly { get; set; }       // "auth_ack", "access": the host takes no mouse or keyboard from this viewer
 

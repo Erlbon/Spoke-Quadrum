@@ -4,13 +4,17 @@ namespace Quadrum.Core;
 
 /// <summary>
 /// Per-computer device redirection choices (Roda card 2562A).
-/// Defaults: clipboard and audio playback ON; microphone, camera, drives, printers, smart cards and USB OFF.
+/// Defaults: clipboard (not of VNC) and audio playback ON; microphone, camera, drives, printers, smart cards and USB OFF.
 /// </summary>
 public sealed class DeviceRedirectionOptions
 {
     private static readonly Regex DriveInParensRegex = new(@"\(([A-Za-z]):\)", RegexOptions.CultureInvariant);
 
     public bool Clipboard { get; set; } = true;
+
+    /// <summary>The same for a VNC session. On its own, and off, because VNC is not encrypted (card 4441B).</summary>
+    public bool VncClipboard { get; set; }
+
     public bool AudioPlayback { get; set; } = true;
     public bool Microphone { get; set; }
     public bool Camera { get; set; }
