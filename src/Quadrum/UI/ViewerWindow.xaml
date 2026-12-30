@@ -316,9 +316,10 @@
                                 HorizontalContentAlignment="Stretch"
                                 VerticalContentAlignment="Stretch" />
 
+                <!-- a colour of its own: the area behind it is dark in the light theme too -->
                 <TextBlock x:Name="PlaceholderText"
                            Text="Connecting…"
-                           Foreground="{DynamicResource QuadrumSubtext}"
+                           Foreground="#9AA4B5"
                            FontSize="13"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"

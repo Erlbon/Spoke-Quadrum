@@ -268,6 +268,7 @@ public sealed class QuadrumPeerClient : IDisposable
 
     private void SetViewOnly(bool viewOnly)
     {
+        if (ViewOnly == viewOnly) return;
         ViewOnly = viewOnly;
         AccessChanged?.Invoke();
     }
@@ -363,7 +364,7 @@ public sealed class QuadrumPeerClient : IDisposable
                             SetViewOnly(msg.ViewOnly);
                         else if (msg?.Type == "ended")
                         {
-                            if (ReferenceEquals(_ssl, ssl)) EndVoice();
+                            if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
                             EndedByHost?.Invoke(msg.Reason ?? "The person at the other computer ended your connection.");
                             return;
                         }
@@ -381,26 +382,27 @@ public sealed class QuadrumPeerClient : IDisposable
         }
         catch (Exception ex)
         {
-            if (ReferenceEquals(_ssl, ssl)) EndVoice();
+            if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
             Disconnected?.Invoke(ex.Message);
             return;
         }
 
-        if (ReferenceEquals(_ssl, ssl)) EndVoice();
+        if (ReferenceEquals(_ssl, ssl)) ResetSessionState();
 
         if (!ct.IsCancellationRequested)
             Disconnected?.Invoke("Connection closed by host.");
     }
 
-    private void EndVoice()
+    private void ResetSessionState()
     {
         _microphone.Set(false);
         SetVoiceState(canTalk: false, otherTalks: false);
+        SetViewOnly(false);
     }
 
     private void CloseConnection()
     {
-        EndVoice();
+        ResetSessionState();
         try { _cts?.Cancel(); } catch { }
         try { _ssl?.Dispose(); } catch { }
         try { _tcp?.Dispose(); } catch { }

@@ -133,10 +133,13 @@ public sealed class HostAccessTests : IDisposable
         Assert.True((await ConnectAsync(first, host)).Ok);
         var firstVisitor = Assert.Single(host.Access.Visitors);
         Assert.True((await ConnectAsync(second, host)).Ok);
+        host.Access.SetControl(firstVisitor, false);
+        Assert.True(SpinWait.SpinUntil(() => first.ViewOnly, 5000));
 
         host.Access.Disconnect(firstVisitor);
 
         Assert.Contains("new PIN", await ended.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(first.ViewOnly); // the strip no longer says so
         Assert.DoesNotContain(firstVisitor, host.Access.Visitors);
         bool secondStillIn = false;
         second.AccessChanged += () => secondStillIn = true;
