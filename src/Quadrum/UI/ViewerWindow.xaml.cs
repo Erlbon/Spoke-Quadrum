@@ -149,6 +149,11 @@ public partial class ViewerWindow : Window
             if (_rdpHost != null && (Keyboard.Modifiers & ModifierKeys.Alt) != 0) _rdpHost.MaskHeldAlt();
             DisengageFullScreenKeyCapture();
         };
+        StateChanged += (_, _) =>
+        {
+            bool maximized = WindowState == WindowState.Maximized;
+            SetBarIcon(MaximizeButton, maximized ? "IconRestore" : "IconMaximize", maximized ? "Restore" : "Maximise");
+        };
         Closing += OnClosing;
     }
 
@@ -800,7 +805,7 @@ public partial class ViewerWindow : Window
 
     private Button[] BarButtons =>
     [
-        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, FullScreenButton, AboutButton, DisconnectButton,
+        AppsButton, MicrophoneButton, AudioButton, CopyButton, PasteButton, SendKeysButton, ScaleButton, MinimizeButton, MaximizeButton, FullScreenButton, AboutButton, DisconnectButton,
         ReconnectNowButton, StopReconnectButton,
     ];
 
@@ -959,7 +964,7 @@ public partial class ViewerWindow : Window
         if (e.ClickCount == 2)
         {
             if (!_isFullScreen)
-                WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+                ToggleMaximized();
             return;
         }
         if (!_isFullScreen && e.ChangedButton == MouseButton.Left)
@@ -1150,6 +1155,27 @@ public partial class ViewerWindow : Window
         _terminalControl = null;
         _terminalSession?.Dispose();
         _terminalSession = null;
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ChromeHost.IsKeyboardFocusWithin) GiveKeyboardToSession();
+        TuckFullScreenChrome();   // else the bar lies over the picture when the window comes back
+        WindowState = WindowState.Minimized;
+    }
+
+    private void MaximizeButton_Click(object sender, RoutedEventArgs e) => ToggleMaximized();
+
+    /// <summary>Maximised keeps Roda's bars in sight. From full screen, the window goes there at once.</summary>
+    private void ToggleMaximized()
+    {
+        if (_isFullScreen)
+        {
+            _restoreState = WindowState.Maximized;
+            SetFullScreen(false);
+        }
+        else
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
 
     private void FullScreenButton_Click(object sender, RoutedEventArgs e) => SetFullScreen(!_isFullScreen);
