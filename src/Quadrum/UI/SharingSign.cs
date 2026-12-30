@@ -27,14 +27,14 @@ public sealed class SharingSign : Window
     public SharingSign(Action stopSharing)
     {
         Title = "Quadrum shares this screen";
-        WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
         Topmost = true;
         ShowInTaskbar = false;
         ShowActivated = false;
         Cursor = Cursors.SizeAll;
-        SetResourceReference(StyleProperty, "RodaDialog");
+        SetResourceReference(StyleProperty, "RodaSign");
+        Background = System.Windows.Media.Brushes.Transparent; // outside the cut corners
         AutomationProperties.SetLiveSetting(_who, AutomationLiveSetting.Polite);
 
         var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -43,8 +43,9 @@ public sealed class SharingSign : Window
         AutomationProperties.SetName(stop, "Stop sharing");
         stop.Click += (_, _) => stopSharing();
 
-        var frame = new Border
+        var frame = new CutBorder
         {
+            CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(12, 5, 12, 5),
             Child = new StackPanel
@@ -59,6 +60,7 @@ public sealed class SharingSign : Window
                 },
             },
         };
+        frame.SetResourceReference(Border.BackgroundProperty, "QuadrumBarBg");
         frame.SetResourceReference(Border.BorderBrushProperty, "QuadrumBarEdge");
         Content = frame;
 

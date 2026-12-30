@@ -7,11 +7,55 @@
     <FontFamily x:Key="QuadrumSmallFont">pack://application:,,,/Quadrum;component/Fonts/#Atkinson Hyperlegible Next, Segoe UI</FontFamily>
 
     <!-- every window but the remote session -->
-    <Style x:Key="RodaDialog" TargetType="Window">
+    <Style x:Key="RodaSign" TargetType="Window">
         <Setter Property="Background" Value="{DynamicResource QuadrumSurface}" />
         <Setter Property="Foreground" Value="{DynamicResource QuadrumText}" />
         <Setter Property="FontFamily" Value="{StaticResource QuadrumFont}" />
         <Setter Property="FontSize" Value="13" />
+        <Setter Property="WindowStyle" Value="None" />
+        <Setter Property="AllowsTransparency" Value="True" />
+        <Setter Property="UseLayoutRounding" Value="True" />
+    </Style>
+
+    <!-- with Roda's frame: cut corners, a title bar and the double line under it (2722, 2723) -->
+    <Style x:Key="RodaDialog" TargetType="Window" BasedOn="{StaticResource RodaSign}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Window">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="35" />
+                            <RowDefinition />
+                        </Grid.RowDefinitions>
+                        <ui:CutBorder Grid.RowSpan="2" CornerRadius="6" BorderThickness="1" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource QuadrumBarEdge}" />
+                        <!-- 6 px too high, so that the window's ground covers its lower cuts -->
+                        <ui:CutBorder Grid.RowSpan="2" Margin="1,1,1,0" Height="40" VerticalAlignment="Top" CornerRadius="5" Background="{DynamicResource QuadrumBarBg}" />
+                        <ui:DialogTitle Padding="18,0,7,0" Background="Transparent">
+                            <DockPanel>
+                                <ui:DialogTitleButton DockPanel.Dock="Right" Width="30" Height="24" Margin="0" Padding="0"
+                                                      ToolTip="Close" AutomationProperties.Name="Close" Style="{DynamicResource BarButton}">
+                                    <Path Style="{DynamicResource BarIcon}" Data="M4,4 l8,8 M12,4 l-8,8" />
+                                </ui:DialogTitleButton>
+                                <ui:DialogTitleButton x:Name="Minimise" DockPanel.Dock="Right" Width="30" Height="24" Padding="0" Minimises="True"
+                                                      ToolTip="Minimise" AutomationProperties.Name="Minimise" Style="{DynamicResource BarButton}" Visibility="Collapsed">
+                                    <Path Style="{DynamicResource BarIcon}" Data="M3,12 h10" />
+                                </ui:DialogTitleButton>
+                                <TextBlock Text="{TemplateBinding Title}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,10,0" />
+                            </DockPanel>
+                        </ui:DialogTitle>
+                        <Border Grid.Row="1" Margin="1,0" Height="8" VerticalAlignment="Top" Background="{TemplateBinding Background}">
+                            <Border Height="3" VerticalAlignment="Top" BorderThickness="0,1" BorderBrush="{DynamicResource QuadrumDoubleLine}" />
+                        </Border>
+                        <AdornerDecorator Grid.Row="1" Margin="1,3,1,1"><ContentPresenter /></AdornerDecorator>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="ResizeMode" Value="CanMinimize">
+                            <Setter TargetName="Minimise" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style x:Key="RodaRaisedButton" TargetType="Button">

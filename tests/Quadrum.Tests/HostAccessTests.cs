@@ -40,8 +40,13 @@ public sealed class HostAccessTests : IDisposable
 
     private QuadrumPeerClient NewViewer() => new(new TrustedHostStore(Path.Combine(_dir.FullName, "viewer")), _renderer);
 
-    private static Task<(bool Ok, string? Error, bool CanRetry)> ConnectAsync(QuadrumPeerClient viewer, QuadrumHostServer host) =>
-        viewer.ConnectAsync("127.0.0.1", host.BoundPort, _ => true, () => throw new InvalidOperationException("asked for a PIN"));
+    private static async Task<(bool Ok, string? Error, bool CanRetry)> ConnectAsync(QuadrumPeerClient viewer, QuadrumHostServer host)
+    {
+        int before = host.Access.Visitors.Length;
+        var result = await viewer.ConnectAsync("127.0.0.1", host.BoundPort, _ => true, () => throw new InvalidOperationException("asked for a PIN"));
+        if (result.Ok) Assert.True(SpinWait.SpinUntil(() => host.Access.Visitors.Length > before, 5000)); // listed just after the answer
+        return result;
+    }
 
     [Fact]
     public async Task The_answer_decides_who_gets_in_and_whether_they_only_look()
