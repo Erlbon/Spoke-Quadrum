@@ -10,18 +10,16 @@ using Quadrum.Win32;
 
 namespace Quadrum.UI;
 
-/// <summary>What Quadrum is and how it differs from other programs. Also what opens when Quadrum starts without a session.</summary>
+/// <summary>What Quadrum is and how it differs from other programs.</summary>
 internal sealed partial class AboutWindow : Window
 {
-    /// <param name="owner">Null when Quadrum was started without a session.</param>
-    public AboutWindow(Window? owner)
+    public AboutWindow(Window owner)
     {
         InitializeComponent();
         WindowIcon.Follow(this);
         Owner = owner;
-        ShowInTaskbar = owner == null;
-        WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
-        if (owner == null) FirstSteps.Visibility = Visibility.Visible;
+        ShowInTaskbar = false;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         bool dark = ((System.Windows.Media.SolidColorBrush)FindResource("QuadrumSurface")).Color.G < 128;
         Icon48.Source = WindowIcon.Picture(onLight: !dark, 48);

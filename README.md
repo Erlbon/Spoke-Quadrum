@@ -41,17 +41,14 @@ not close the others.
 
 With Roda, choose a computer in its list of machines. Roda starts Quadrum for you.
 
-Without Roda, open a terminal in the folder of `Quadrum.exe` and type a command:
+Without Roda, open `Quadrum.exe`:
 
-```powershell
-.\Quadrum.exe --protocol rdp --host 192.168.1.20
-```
-
-1. Replace `192.168.1.20` with the name or address of the other computer.
-2. Sign in when Windows asks you.
+1. Type the name or address of the other computer, and choose the kind of connection.
+2. Press **Connect**, and sign in when you are asked.
 3. To close the session, press **Disconnect** in the strip at the top.
 
-If you start `Quadrum.exe` without a command, it shows what Quadrum is and which version you have.
+Next time, the computer is in the list **Used before**. To let someone see this PC, press **Share this PC**. You can also
+[start Quadrum with a command](docs/CONNECT.md#start-a-session).
 
 In full screen, the strip goes away. To see it, move the mouse to the top edge or press **Ctrl+Alt+Home**.
 

@@ -35,7 +35,7 @@ public enum QuadrumRunMode
     UninstallService,
     StartService,
     StopService,
-    About,
+    Start,
 }
 
 /// <summary>
@@ -177,7 +177,7 @@ public static class SessionLaunchParser
     /// </summary>
     public static (SessionLaunchOptions? Options, string? Error) Parse(string[] args, Func<string, string>? readFile = null)
     {
-        if (args.Length == 0) return (new SessionLaunchOptions { RunMode = QuadrumRunMode.About }, null);
+        if (args.Length == 0) return (new SessionLaunchOptions { RunMode = QuadrumRunMode.Start }, null);
 
         readFile ??= File.ReadAllText;
         var opts = new SessionLaunchOptions();

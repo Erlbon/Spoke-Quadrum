@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net;
+using System.Security.Principal;
 using Quadrum.Core;
 using Quadrum.Host;
 using Quadrum.Win32;
@@ -46,6 +47,7 @@ public static class QuadrumServiceHostWorker
         {
             using var stopEvent = EventWaitHandle.OpenExisting(QuadrumServiceConstants.HostStopEventName(options.ServiceEventId));
             host.Start();
+            using var pipe = SharingPipe.Open(SharingPipe.NameFor(service: true), host.Access, show: null, WellKnownSidType.InteractiveSid);
             QuadrumServiceConstants.AppendLog(
                 $"Service host started on TCP {host.BoundPort}; TLS SHA-256={host.CertFingerprint}");
             stopEvent.WaitOne();

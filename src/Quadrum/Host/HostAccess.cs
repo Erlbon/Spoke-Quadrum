@@ -16,8 +16,10 @@ public sealed record VisitorRequest(string Name, string Address, string? User, b
 /// <summary>Someone who is connected to this PC.</summary>
 public sealed class HostVisitor(string name, string address, bool canControl, Func<ControlMessage, Task> send, Action letGoOfInput, Action end)
 {
+    private static int _lastId;
     private readonly object _gate = new();
 
+    public int Id { get; } = Interlocked.Increment(ref _lastId);
     public string Name => name;
     public string Address => address;
     public DateTime Since { get; } = DateTime.Now;

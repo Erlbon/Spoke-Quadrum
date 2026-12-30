@@ -18,7 +18,7 @@ A person who signs in with your Windows user, or whom you let in, can:
 - change the size of your windows, unless you let them only look.
 
 With the mouse and keyboard they can do almost all that you can do: open files, delete them, and send messages in your
-name. Quadrum sends no files, but programs on your PC can.
+name.
 
 > [!WARNING]
 > Let in only a person that you trust, and stay at your PC. Do not tell others your Windows password. More than one person can connect. To end the access,
@@ -27,14 +27,15 @@ name. Quadrum sends no files, but programs on your PC can.
 
 ## Share while a window is open
 
-1. Open a terminal in the folder of `Quadrum.exe`.
-2. Type `.\Quadrum.exe --host-mode`. The window **Spoke-Quadrum Host (LAN / Tailscale)** opens.
+1. Open `Quadrum.exe`.
+2. Press **Share this PC**. The window **Spoke-Quadrum Host (LAN / Tailscale)** opens. The command `.\Quadrum.exe --host-mode` does
+   the same.
 3. If Windows Firewall asks, allow private networks only.
 4. Note the address, the user name and the TLS SHA-256 fingerprint in the window. Give another person only the address and the
    fingerprint.
 5. When you are ready, press **Stop sharing**.
 
-On the other computer, connect with `Quadrum.exe --protocol quadrum --host <address>` and compare the fingerprint.
+On the other computer, open `Quadrum.exe`, choose **Quadrum** as the kind of connection, connect to the address, and compare the fingerprint.
 [Connect to another computer](CONNECT.md#quadrum) tells how. There are two ways in:
 
 | On the other computer | What happens here |
@@ -213,6 +214,7 @@ Quadrum also puts the Windows policy back, unless something else changed it. It 
 |---|---|---|
 | `%LOCALAPPDATA%\Spoke-Quadrum` | `quadrum-host.pfx` | The certificate of this PC, with its private key |
 | `%LOCALAPPDATA%\Spoke-Quadrum` | `trusted-hosts.json` | The computers that you trusted |
+| `%LOCALAPPDATA%\Spoke-Quadrum` | `used-computers.json` | The computers in the list **Used before**: name, kind and user name |
 | `C:\ProgramData\Spoke-Quadrum` | `host-config.json`, `quadrum-host.pfx`, `Logs` | The port, certificate and logs of the service |
 
 > [!WARNING]
