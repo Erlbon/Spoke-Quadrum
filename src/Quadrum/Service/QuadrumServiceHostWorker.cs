@@ -15,6 +15,7 @@ public static class QuadrumServiceHostWorker
 {
     public static int Run(SessionLaunchOptions options)
     {
+        WindowsClipboard.OpenToSignedInUser();
         string cfgDir = !string.IsNullOrWhiteSpace(options.ConfigDir)
             ? options.ConfigDir.Trim()
             : QuadrumServiceConstants.ProgramDataDir;

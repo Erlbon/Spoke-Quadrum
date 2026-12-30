@@ -36,7 +36,7 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 | **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
 | **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |
 | **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del. For `quadrum`, Ctrl + Alt + Del works only when the other computer shares with the [service](SHARE-THIS-PC.md#share-all-the-time-with-a-windows-service) |
-| **Scale** | Fits the picture to the window, or shows it in its actual size |
+| **Scale** | Fits the picture to the window, or shows it in its actual size. A picture larger than the window then gets scroll bars |
 | **Minimise** | Puts the window away. The session goes on |
 | **Maximise** | Makes the window as large as it can be with the bars of your own desktop still in sight. Press again to go back |
 | **Full screen** | Fills the screen. The Windows keys then go to the other computer |
@@ -156,20 +156,28 @@ file that Roda writes.
 VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session sends your microphone only
 while you [talk](#talk-while-you-help).
 
+### The mouse pointer in a Quadrum session
+
+Your pointer takes the shape it has on the other computer, for example the text bar or the resize arrows. When the person there
+moves the mouse, you see their pointer in the picture. It goes away when you move yours. While you can only look, yours stays an
+arrow.
+
 ### The clipboard in Quadrum and VNC sessions
 
 What you copy on one computer can be pasted on the other. There is nothing to press.
 
 | Session | At the start | What goes over |
 |---|---|---|
-| Quadrum | On | Text without its formatting, and pictures. No files |
+| Quadrum | On | Text without its formatting, pictures, and files and folders |
 | VNC | Off | Text only. Letters that Western European languages do not have, and signs such as €, become a question mark |
 
 - When you connect, what is on your clipboard replaces what is on the clipboard there. After that, the last copy counts.
 - In a Quadrum session both computers must share it. The person there can switch it off at any time, and you get nothing of it
   while you can only look.
 - Both need a Quadrum that knows this. With version 0.1.9.2 or older on one side, the clipboard is not shared.
-- Text or a picture of more than 64 MB is not sent.
+- Text or a picture of more than 64 MB is not sent. Files can have any size.
+- Files go over when you paste them, not when you copy them. Stay connected until they are pasted, and leave the files where
+  they are. You can copy up to 100,000 files and folders at a time.
 - A password manager can mark what it copies, so that it stays out of the clipboard history of Windows. Quadrum keeps that mark.
 
 > [!WARNING]

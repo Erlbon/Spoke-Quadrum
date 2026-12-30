@@ -81,6 +81,7 @@ public sealed class HostInputInjector : IDisposable
 
     private readonly BlockingCollection<(object Session, ControlMessage? Message)> _queue = new(1024); // no message: the session ended
     private readonly HeldInputs _held = new();
+    private readonly Queue<(object Session, int X, int Y)> _moves = new(); // the last places where the sessions put the pointer
     private readonly Thread _worker;
     private volatile bool _disposed;
     private long _lastDesktopSyncMs;
@@ -114,6 +115,12 @@ public sealed class HostInputInjector : IDisposable
         _queue.TryAdd((session, msg));
     }
 
+    /// <summary>The session put the pointer there, and not the person at this PC or another session.</summary>
+    internal bool PutPointerAt(object session, int x, int y)
+    {
+        lock (_moves) return _moves.Any(m => m.Session == session && Math.Abs(m.X - x) <= 1 && Math.Abs(m.Y - y) <= 1); // Windows rounds
+    }
+
     /// <summary>Lets go of the keys and mouse buttons the session still holds down.</summary>
     public void EndSession(object session)
     {
@@ -134,7 +141,7 @@ public sealed class HostInputInjector : IDisposable
                     continue;
                 }
                 _held.Track(session, msg);
-                Handle(msg);
+                Handle(session, msg);
             }
             catch { }
         }
@@ -177,7 +184,7 @@ public sealed class HostInputInjector : IDisposable
         _ = QuadrumMediaNative.openuu_sync_thread_to_input_desktop(nameBuf, 64);
     }
 
-    private void Handle(ControlMessage msg)
+    private void Handle(object session, ControlMessage msg)
     {
         bool highPriority = !string.Equals(msg.MouseAction, "move", StringComparison.OrdinalIgnoreCase);
         SyncInputDesktop(highPriority);
@@ -192,7 +199,7 @@ public sealed class HostInputInjector : IDisposable
         switch (msg.Type)
         {
             case "mouse":
-                HandleMouse(hwnd, msg);
+                HandleMouse(session, hwnd, msg);
                 break;
             case "key":
                 if (hwnd != IntPtr.Zero && msg.IsDown) FocusWindow(hwnd);
@@ -212,10 +219,12 @@ public sealed class HostInputInjector : IDisposable
         }
     }
 
-    private void HandleMouse(IntPtr hwnd, ControlMessage msg)
+    internal static (int Width, int Height) ScreenSize() =>
+        (Math.Max(1, GetSystemMetrics(SM_CXSCREEN)), Math.Max(1, GetSystemMetrics(SM_CYSCREEN)));
+
+    private void HandleMouse(object session, IntPtr hwnd, ControlMessage msg)
     {
-        int sw = Math.Max(1, GetSystemMetrics(SM_CXSCREEN));
-        int sh = Math.Max(1, GetSystemMetrics(SM_CYSCREEN));
+        var (sw, sh) = ScreenSize();
         int screenX, screenY;
         if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var b))
         {
@@ -230,8 +239,15 @@ public sealed class HostInputInjector : IDisposable
             screenY = DisplayMath.ScalePixel(msg.Y, msg.Height, sh);
         }
 
-        int absX = (int)Math.Round(Math.Clamp(screenX, 0, sw - 1) * 65535.0 / Math.Max(1, sw - 1));
-        int absY = (int)Math.Round(Math.Clamp(screenY, 0, sh - 1) * 65535.0 / Math.Max(1, sh - 1));
+        screenX = Math.Clamp(screenX, 0, sw - 1);
+        screenY = Math.Clamp(screenY, 0, sh - 1);
+        lock (_moves)
+        {
+            _moves.Enqueue((session, screenX, screenY));
+            if (_moves.Count > 32) _moves.Dequeue();
+        }
+        int absX = (int)Math.Round(screenX * 65535.0 / Math.Max(1, sw - 1));
+        int absY = (int)Math.Round(screenY * 65535.0 / Math.Max(1, sh - 1));
 
         uint flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
         uint data = 0;
