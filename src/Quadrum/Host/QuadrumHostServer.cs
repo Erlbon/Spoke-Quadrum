@@ -74,6 +74,7 @@ public sealed class QuadrumHostServer : IDisposable
     private volatile bool _sharesClipboard;
 
     internal Func<PointerState?> ReadPointer { get; init; } = WindowsPointer.Read;
+    internal Func<IReadOnlyList<MonitorRect>> ReadScreens { get; init; } = DisplayMonitors.EnumerateInRealPixels;
 
     public bool SomeoneTakesClipboard => ClipboardTakers().Any();
 
@@ -332,6 +333,8 @@ public sealed class QuadrumHostServer : IDisposable
                             {
                                 Type = "window_list",
                                 Windows = HostWindowCatalog.ListShareableWindows(),
+                                Screens = [.. ReadScreens().OrderBy(s => s.Left).ThenBy(s => s.Top)
+                                    .Select(s => new RemoteScreenSummary(s.Number, s.Width, s.Height, s.IsPrimary))],
                             }, ct).ConfigureAwait(false);
                             break;
 
@@ -340,11 +343,12 @@ public sealed class QuadrumHostServer : IDisposable
                             streamCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                             var sct = streamCts.Token;
                             uint targetWin = msg.WindowId;
+                            int screen = msg.Screen;
                             int fps = Math.Clamp(msg.Fps > 0 ? msg.Fps : 30, 10, 60);
                             bool preferHevc = msg.PreferHevc;
                             forceKeyframe.Value = true;
                             streamTask = Task.Factory.StartNew(
-                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, fps, preferHevc, forceKeyframe,
+                                () => RunVideoStreamLoop(ssl, writeLock, targetWin, screen, fps, preferHevc, forceKeyframe,
                                     new PointerReporter((x, y) => _input.PutPointerAt(ssl, x, y), WindowsPointer.Picture), SendPointer, sct, ct),
                                 sct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
                             if (msg.AudioEnabled) audio.Start(msg.MuteHost);
@@ -407,6 +411,7 @@ public sealed class QuadrumHostServer : IDisposable
         Stream stream,
         SemaphoreSlim writeLock,
         uint windowId,
+        int screen,
         int fps,
         bool preferHevc,
         volatile_ref_bool forceKeyframe,
@@ -415,6 +420,7 @@ public sealed class QuadrumHostServer : IDisposable
         CancellationToken ct,
         CancellationToken sessionCt)
     {
+        DisplayMonitors.UseRealPixels();
         QuadrumMediaNative.openuu_media_startup();
 
         IntPtr hwnd = windowId != 0 ? new IntPtr(unchecked((int)windowId)) : IntPtr.Zero;
@@ -434,7 +440,7 @@ public sealed class QuadrumHostServer : IDisposable
         }
         else
         {
-            dxgi = QuadrumMediaNative.openuu_dxgi_capturer_create(out int sw, out int sh);
+            dxgi = QuadrumMediaNative.openuu_dxgi_capturer_create(screen, out int sw, out int sh);
             if (sw > 0 && sh > 0) { rawW = sw; rawH = sh; }
         }
 
@@ -530,7 +536,7 @@ public sealed class QuadrumHostServer : IDisposable
                     }
                 }
 
-                if (ReadPointer() is { } state && pointer.Next(state, PictureArea(hwnd)) is { } news)
+                if (ReadPointer() is { } state && pointer.Next(state, HostWindowCatalog.PictureArea(hwnd, screen, ReadScreens())) is { } news)
                 {
                     try { sendPointer(news); }
                     catch { break; }
@@ -545,13 +551,6 @@ public sealed class QuadrumHostServer : IDisposable
             QuadrumMediaNative.openuu_encoder_destroy(encoder);
             if (dxgi != IntPtr.Zero) QuadrumMediaNative.openuu_dxgi_capturer_destroy(dxgi);
         }
-    }
-
-    private static HostWindowCatalog.RECT PictureArea(IntPtr hwnd)
-    {
-        if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var bounds)) return bounds;
-        var (width, height) = HostInputInjector.ScreenSize();
-        return new HostWindowCatalog.RECT { Right = width, Bottom = height };
     }
 
     public void Dispose()

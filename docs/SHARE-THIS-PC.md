@@ -9,7 +9,7 @@ Windows service.
 
 A person who signs in with your Windows user, or whom you let in, can:
 
-- see your main screen, or any one of your open windows;
+- see any one of your screens, or any one of your open windows (in a browser: only your main screen, or a window);
 - read the titles of all your open windows and the names of their programs;
 - use your mouse and keyboard, and type text, unless you let them only look;
 - hear the sound of your PC (not in a browser);

@@ -19,7 +19,7 @@ using Xunit;
 
 namespace Quadrum.Tests;
 
-/// <summary>Scroll bars at actual size, and the pointer of the shared PC (cards 4444A, 4445A).</summary>
+/// <summary>The screens to choose from, scroll bars at actual size, and the pointer of the shared PC (cards 4443A, 4444A, 4445A).</summary>
 public class PointerAndScrollTests
 {
     private static readonly HostWindowCatalog.RECT Screen = new() { Left = 100, Top = 50, Right = 1100, Bottom = 550 };
@@ -80,6 +80,65 @@ public class PointerAndScrollTests
         }
         dir.Delete(recursive: true);
     }
+
+    private static readonly MonitorRect[] TwoScreens =
+    [
+        new(0, Left: 0, Top: 0, Width: 2560, Height: 1440, IsPrimary: true, Number: 1),
+        new(1, Left: -1920, Top: 200, Width: 1920, Height: 1080, IsPrimary: false, Number: 5),
+    ];
+
+    [Fact]
+    public async Task The_viewer_chooses_a_screen_and_everything_after_that_belongs_to_it()
+    {
+        var click = new ControlMessage { Type = "mouse", X = 0, Y = 539, Width = 960, Height = 540 }; // a smaller picture, its lower left corner
+        Assert.Equal((-1920, 1279), HostInputInjector.PlaceIn(HostWindowCatalog.PictureArea(IntPtr.Zero, 5, TwoScreens), click));
+        Assert.Equal((0, 1439), HostInputInjector.PlaceIn(HostWindowCatalog.PictureArea(IntPtr.Zero, 0, TwoScreens), click));
+        Assert.Equal((0, 1439), HostInputInjector.PlaceIn(HostWindowCatalog.PictureArea(IntPtr.Zero, 9, TwoScreens), click)); // it was unplugged
+
+        var dir = Directory.CreateTempSubdirectory("quadrum-test-screens-");
+        using var renderer = new VideoDisplayRenderer(dispatcher: null);
+        var now = new PointerState(-1000, 300, IntPtr.Zero);
+        using (var host = new QuadrumHostServer(IPAddress.Loopback, port: 0, configDir: dir.FullName, syntheticFrameGenerator: (_, _, _, _) => false) { ReadPointer = () => now, ReadScreens = () => TwoScreens })
+        using (var viewer = new QuadrumPeerClient(new TrustedHostStore(Path.Combine(dir.FullName, "viewer")), renderer))
+        {
+            host.Access.Ask = (_, _) => Task.FromResult(VisitorAccess.Look);
+            host.Start();
+            var told = new BlockingCollection<ControlMessage>();
+            viewer.PointerChanged += told.Add;
+            Assert.True((await viewer.ConnectAsync("127.0.0.1", host.BoundPort, _ => true, () => null)).Ok);
+            Assert.Equal([new(5, 1920, 1080, false), new(1, 2560, 1440, true)], (await viewer.ListWindowsAsync()).Screens!);
+
+            while (told.TryTake(out _)) { }
+            await viewer.StartStreamAsync(windowId: 0, audioEnabled: false, screen: 5);
+            Assert.True(told.TryTake(out _, 5000));
+            now = now with { X = -900 };
+            Assert.True(told.TryTake(out var moved, 5000));
+            Assert.Equal((true, 1020, 100, 1920), (moved.OthersMove, moved.X, moved.Y, moved.Width));
+        }
+        dir.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void The_list_shows_the_screens_only_when_there_are_more_than_one() => FullScreenTopEdgeTests.OnWindowThread(() =>
+    {
+        var window = new ViewerWindow(new SessionLaunchOptions { Protocol = "quadrum", Host = "test.invalid" });
+        using var renderer = new VideoDisplayRenderer(dispatcher: null);
+        using var client = new QuadrumPeerClient(new TrustedHostStore(Path.GetTempPath()), renderer);
+        RemoteScreenSummary left = new(5, 1920, 1080, Main: false), main = new(1, 2560, 1440, Main: true);
+        List<MenuItem> Items(params RemoteScreenSummary[] screens) => window.AppsMenu(client, [], [.. screens]).Items.OfType<MenuItem>().ToList();
+        string Shown(List<MenuItem> items) => (string)items.Single(i => i.IsChecked).Header;
+
+        Assert.Equal("Full desktop", Assert.Single(Items(main)).Header);
+        Assert.Equal("Full desktop", Assert.Single(Items()).Header); // an older Quadrum there
+
+        var items = Items(left, main);
+        Assert.Equal(["Screen 1, 1920 × 1080", "Screen 2 (main), 2560 × 1440"], items.Select(i => i.Header));
+        Assert.Equal("Screen 2 (main), 2560 × 1440", Shown(items));
+        items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Assert.Equal("Screen 1, 1920 × 1080", Shown(Items(left, main)));
+        Assert.Equal("Screen 1 (main), 2560 × 1440", Shown(Items(main, new(7, 1280, 720, Main: false)))); // the chosen one was unplugged
+        window.Close();
+    });
 
     // The window gets a handle but is never shown, so nothing appears on the screen.
     [Fact]

@@ -14,13 +14,14 @@ public static class DisplayMonitors
         public int Left, Top, Right, Bottom;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MONITORINFO
     {
         public int cbSize;
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
     }
 
     private delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
@@ -28,7 +29,7 @@ public static class DisplayMonitors
     [DllImport("user32.dll")]
     private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -95,6 +96,24 @@ public static class DisplayMonitors
         return IntPtr.Zero;   // not handled: WPF still adds the window's smallest size
     }
 
+    /// <summary>
+    /// From now on this thread sees the real pixels of every screen. The rest of Quadrum gets them as if all screens had the
+    /// scaling of the main one, and a click on another screen would land beside its target.
+    /// </summary>
+    public static void UseRealPixels() => SetThreadDpiAwarenessContext(RealPixels);
+
+    public static IReadOnlyList<MonitorRect> EnumerateInRealPixels()
+    {
+        IntPtr before = SetThreadDpiAwarenessContext(RealPixels);
+        try { return Enumerate(); }
+        finally { SetThreadDpiAwarenessContext(before); }
+    }
+
+    private const nint RealPixels = -4; // per monitor, version 2
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
     public static IReadOnlyList<MonitorRect> Enumerate()
     {
         var list = new List<MonitorRect>();
@@ -110,7 +129,8 @@ public static class DisplayMonitors
                     Top: mi.rcMonitor.Top,
                     Width: mi.rcMonitor.Right - mi.rcMonitor.Left,
                     Height: mi.rcMonitor.Bottom - mi.rcMonitor.Top,
-                    IsPrimary: (mi.dwFlags & MONITORINFOF_PRIMARY) != 0));
+                    IsPrimary: (mi.dwFlags & MONITORINFOF_PRIMARY) != 0,
+                    Number: int.TryParse(mi.szDevice.AsSpan(mi.szDevice.LastIndexOf('Y') + 1), out int number) ? number : 0)); // \\.\DISPLAY2
             }
             return true;
         }, IntPtr.Zero);

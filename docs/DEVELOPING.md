@@ -56,7 +56,7 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
   controls the page itself: only the certificate check of the browser protects that connection.
 - **The first answer to a viewer up to 0.1.9.2 still has a nonce.** Without it that viewer gives up before anyone can let it in.
 - **A trusted computer is remembered by its SHA-256 fingerprint.** A changed certificate shows a red warning.
-- **Capture.** The full desktop comes through DXGI, and a single window through `PrintWindow`.
+- **Capture.** A screen comes through DXGI (a turned one through GDI), and a single window through `PrintWindow`.
 - **No passwords in a session file or on the command line.** Only Windows' Credential Manager keeps one, for RDP, and only when
   the user ticks "Remember me".
 

@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Quadrum.Core;
 using Quadrum.Core.Protocol;
 
 namespace Quadrum.Host;
@@ -53,6 +54,14 @@ public static class HostWindowCatalog
             bounds.Width > 0 && bounds.Height > 0)
             return true;
         return GetWindowRect(hwnd, out bounds) && bounds.Width > 0 && bounds.Height > 0;
+    }
+
+    /// <summary>What a viewer sees: a window, or else a screen. The main screen takes the place of one that is gone.</summary>
+    internal static RECT PictureArea(IntPtr hwnd, int screen, IReadOnlyList<MonitorRect> screens)
+    {
+        if (hwnd != IntPtr.Zero && TryGetVisibleBounds(hwnd, out var bounds)) return bounds;
+        var seen = screens.Where(s => s.Number == screen || s.IsPrimary).DefaultIfEmpty().MinBy(s => s.Number == screen ? 0 : 1);
+        return new RECT { Left = seen.Left, Top = seen.Top, Right = seen.Right, Bottom = seen.Bottom };
     }
 
     public static List<RemoteWindowSummary> ListShareableWindows()

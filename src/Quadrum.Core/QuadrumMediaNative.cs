@@ -78,7 +78,7 @@ public static unsafe class QuadrumMediaNative
         out ulong frameHash);
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr openuu_dxgi_capturer_create(out int screenW, out int screenH);
+    public static extern IntPtr openuu_dxgi_capturer_create(int screen, out int screenW, out int screenH);
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void openuu_dxgi_capturer_destroy(IntPtr cap);

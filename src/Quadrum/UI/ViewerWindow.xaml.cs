@@ -61,6 +61,7 @@ public partial class ViewerWindow : Window
     private int _letInSeconds;
     private bool _letInGivesControl;
     private uint _activeRemoteWindowId;
+    private int _activeRemoteScreen;
     private Cursor? _remoteCursor;
     private Point _othersPointerAt; // as a part of the picture
 
@@ -625,7 +626,8 @@ public partial class ViewerWindow : Window
                 _activeRemoteWindowId,
                 fps: 30,
                 audioEnabled: _options.Devices?.AudioPlayback ?? true,
-                ct).ConfigureAwait(false);
+                ct,
+                _activeRemoteScreen).ConfigureAwait(false);
 
             _ = Dispatcher.BeginInvoke(() =>
             {
@@ -1116,19 +1118,38 @@ public partial class ViewerWindow : Window
     private async void AppsButton_Click(object sender, RoutedEventArgs e)
     {
         if (_quadrumClient == null) return;
-        var windows = await _quadrumClient.ListWindowsAsync();
+        var list = await _quadrumClient.ListWindowsAsync();
+        var menu = AppsMenu(_quadrumClient, list.Windows ?? [], list.Screens ?? []);
+        TrackContextMenu(menu);
+        menu.IsOpen = true;
+    }
+
+    internal ContextMenu AppsMenu(QuadrumPeerClient client, List<RemoteWindowSummary> windows, List<RemoteScreenSummary> screens)
+    {
         var menu = new ContextMenu { PlacementTarget = AppsButton };
 
-        var desktopItem = new MenuItem { Header = "Full desktop", IsChecked = _activeRemoteWindowId == 0 };
-        desktopItem.Click += async (_, _) =>
+        void AddDesktop(string label, int screen, bool isShown)
         {
-            _activeRemoteWindowId = 0;
-            ApplySingleAppChrome(false, null);
-            TitleText.Text = _options.DisplayTitle;
-            Title = _options.DisplayTitle;
-            await _quadrumClient.StartStreamAsync(0, 30, !_quadrumClient.IsAudioMuted);
-        };
-        menu.Items.Add(desktopItem);
+            var item = new MenuItem { Header = label, IsChecked = _activeRemoteWindowId == 0 && isShown };
+            item.Click += async (_, _) =>
+            {
+                _activeRemoteWindowId = 0;
+                _activeRemoteScreen = screen;
+                ApplySingleAppChrome(false, null);
+                TitleText.Text = _options.DisplayTitle;
+                Title = _options.DisplayTitle;
+                await client.StartStreamAsync(0, 30, !client.IsAudioMuted, screen: screen);
+            };
+            menu.Items.Add(item);
+        }
+
+        if (screens.Count < 2) AddDesktop("Full desktop", screen: 0, isShown: true);
+        bool isGone = screens.All(s => s.Number != _activeRemoteScreen); // the main one is shown then
+        for (int i = 0; i < screens.Count && screens.Count > 1; i++)
+        {
+            var s = screens[i];
+            AddDesktop($"Screen {i + 1}{(s.Main ? " (main)" : "")}, {s.Width} × {s.Height}", s.Number, isGone ? s.Main : s.Number == _activeRemoteScreen);
+        }
 
         if (windows.Count > 0)
             menu.Items.Add(new Separator());
@@ -1148,13 +1169,11 @@ public partial class ViewerWindow : Window
                 ApplySingleAppChrome(true, badge);
                 TitleText.Text = winTitle;
                 Title = $"{winTitle} ({badge})";
-                await _quadrumClient.StartStreamAsync(wid, 30, !_quadrumClient.IsAudioMuted);
+                await client.StartStreamAsync(wid, 30, !client.IsAudioMuted);
             };
             menu.Items.Add(item);
         }
-
-        TrackContextMenu(menu);
-        menu.IsOpen = true;
+        return menu;
     }
 
     private void AudioButton_Click(object sender, RoutedEventArgs e)

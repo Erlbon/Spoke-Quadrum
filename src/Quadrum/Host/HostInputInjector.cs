@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Quadrum.Core;
 using Quadrum.Core.Protocol;
+using Quadrum.Win32;
 
 namespace Quadrum.Host;
 
@@ -30,11 +31,14 @@ public sealed class HostInputInjector : IDisposable
     private const uint MOUSEEVENTF_XDOWN = 0x0080;
     private const uint MOUSEEVENTF_XUP = 0x0100;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
+    private const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
     private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
-    private const int SM_CXSCREEN = 0;
-    private const int SM_CYSCREEN = 1;
+    private const int SM_XVIRTUALSCREEN = 76;
+    private const int SM_YVIRTUALSCREEN = 77;
+    private const int SM_CXVIRTUALSCREEN = 78;
+    private const int SM_CYVIRTUALSCREEN = 79;
     private const int SW_RESTORE = 9;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
@@ -130,6 +134,7 @@ public sealed class HostInputInjector : IDisposable
 
     private void WorkerLoop()
     {
+        DisplayMonitors.UseRealPixels();
         foreach (var (session, msg) in _queue.GetConsumingEnumerable())
         {
             if (_disposed) break;
@@ -219,37 +224,29 @@ public sealed class HostInputInjector : IDisposable
         }
     }
 
-    internal static (int Width, int Height) ScreenSize() =>
-        (Math.Max(1, GetSystemMetrics(SM_CXSCREEN)), Math.Max(1, GetSystemMetrics(SM_CYSCREEN)));
+    /// <summary>The place on the shared PC that belongs to a place in the picture.</summary>
+    internal static (int X, int Y) PlaceIn(HostWindowCatalog.RECT area, ControlMessage msg) =>
+        (area.Left + DisplayMath.ScalePixel(msg.X, msg.Width, area.Width), area.Top + DisplayMath.ScalePixel(msg.Y, msg.Height, area.Height));
 
     private void HandleMouse(object session, IntPtr hwnd, ControlMessage msg)
     {
-        var (sw, sh) = ScreenSize();
-        int screenX, screenY;
-        if (hwnd != IntPtr.Zero && HostWindowCatalog.TryGetVisibleBounds(hwnd, out var b))
-        {
-            if (string.Equals(msg.MouseAction, "down", StringComparison.OrdinalIgnoreCase))
-                FocusWindow(hwnd);
-            screenX = b.Left + DisplayMath.ScalePixel(msg.X, msg.Width, b.Width);
-            screenY = b.Top + DisplayMath.ScalePixel(msg.Y, msg.Height, b.Height);
-        }
-        else
-        {
-            screenX = DisplayMath.ScalePixel(msg.X, msg.Width, sw);
-            screenY = DisplayMath.ScalePixel(msg.Y, msg.Height, sh);
-        }
+        if (hwnd != IntPtr.Zero && string.Equals(msg.MouseAction, "down", StringComparison.OrdinalIgnoreCase))
+            FocusWindow(hwnd);
+        var (screenX, screenY) = PlaceIn(HostWindowCatalog.PictureArea(hwnd, msg.Screen, DisplayMonitors.Enumerate()), msg);
 
-        screenX = Math.Clamp(screenX, 0, sw - 1);
-        screenY = Math.Clamp(screenY, 0, sh - 1);
+        int left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN); // all the screens together
+        int width = Math.Max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN)), height = Math.Max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        screenX = Math.Clamp(screenX, left, left + width - 1);
+        screenY = Math.Clamp(screenY, top, top + height - 1);
         lock (_moves)
         {
             _moves.Enqueue((session, screenX, screenY));
             if (_moves.Count > 32) _moves.Dequeue();
         }
-        int absX = (int)Math.Round(screenX * 65535.0 / Math.Max(1, sw - 1));
-        int absY = (int)Math.Round(screenY * 65535.0 / Math.Max(1, sh - 1));
+        int absX = (int)Math.Round((screenX - left) * 65535.0 / Math.Max(1, width - 1));
+        int absY = (int)Math.Round((screenY - top) * 65535.0 / Math.Max(1, height - 1));
 
-        uint flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
+        uint flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
         uint data = 0;
 
         switch (msg.MouseAction)

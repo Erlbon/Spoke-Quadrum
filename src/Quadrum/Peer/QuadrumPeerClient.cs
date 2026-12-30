@@ -32,7 +32,7 @@ public sealed class QuadrumPeerClient : IDisposable
     private SslStream? _ssl;
     private CancellationTokenSource? _cts;
     private Task? _readTask;
-    private TaskCompletionSource<List<RemoteWindowSummary>>? _pendingWindowList;
+    private TaskCompletionSource<ControlMessage>? _pendingWindowList;
     private volatile bool _awaitsCtrlAltDel; // the host may only refuse what the user asked for
     private bool _disposed;
 
@@ -58,6 +58,7 @@ public sealed class QuadrumPeerClient : IDisposable
     public event Action? ClipboardOpened;
     public event Action<ClipboardContent>? ClipboardReceived;
     private bool _hostSharesClipboard;
+    private int _activeScreen;
 
     /// <summary>The pointer at the other computer has a new shape, or somebody else moves it.</summary>
     public event Action<ControlMessage>? PointerChanged;
@@ -260,27 +261,31 @@ public sealed class QuadrumPeerClient : IDisposable
         }
     }
 
-    public async Task<List<RemoteWindowSummary>> ListWindowsAsync(CancellationToken ct = default)
+    /// <summary>The message has the windows, and the screens of a host that can show each of them.</summary>
+    public async Task<ControlMessage> ListWindowsAsync(CancellationToken ct = default)
     {
-        if (_ssl == null) return [];
-        var tcs = new TaskCompletionSource<List<RemoteWindowSummary>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_ssl == null) return new ControlMessage();
+        var tcs = new TaskCompletionSource<ControlMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingWindowList = tcs;
         await QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage { Type = "list_windows" }, ct).ConfigureAwait(false);
         using (ct.Register(() => tcs.TrySetCanceled()))
         {
             var finished = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(5), ct)).ConfigureAwait(false);
-            return finished == tcs.Task ? await tcs.Task.ConfigureAwait(false) : [];
+            return finished == tcs.Task ? await tcs.Task.ConfigureAwait(false) : new ControlMessage();
         }
     }
 
-    public Task StartStreamAsync(uint windowId, int fps = 30, bool audioEnabled = true, CancellationToken ct = default)
+    /// <param name="screen">The number of the screen to show when it is not a window. 0: the main one.</param>
+    public Task StartStreamAsync(uint windowId, int fps = 30, bool audioEnabled = true, CancellationToken ct = default, int screen = 0)
     {
         if (_ssl == null) return Task.CompletedTask;
         ActiveWindowId = windowId;
+        _activeScreen = screen;
         return QuadrumFraming.WriteControlAsync(_ssl, _writeLock, new ControlMessage
         {
             Type = "start_stream",
             WindowId = windowId,
+            Screen = screen,
             Fps = fps,
             PreferHevc = VideoDisplayRenderer.ProbeHevcDecoderSupported(),
             AudioEnabled = audioEnabled && !_audio.IsMuted,
@@ -353,6 +358,7 @@ public sealed class QuadrumPeerClient : IDisposable
         {
             Type = "mouse",
             WindowId = ActiveWindowId,
+            Screen = _activeScreen,
             MouseAction = action,
             X = x,
             Y = y,
@@ -434,7 +440,7 @@ public sealed class QuadrumPeerClient : IDisposable
                     case QuadrumFrameKind.Control:
                         var msg = QuadrumFraming.DecodeControl(frame.Value.Payload);
                         if (msg?.Type == "window_list")
-                            _pendingWindowList?.TrySetResult(msg.Windows ?? []);
+                            _pendingWindowList?.TrySetResult(msg);
                         else if (msg?.Type == "talk" && CanTalk)
                             SetVoiceState(canTalk: true, msg.Talking);
                         else if (msg?.Type == "access")
