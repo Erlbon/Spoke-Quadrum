@@ -29,8 +29,11 @@
         <Geometry x:Key="IconCopy">M5.5,5.5 h8 v9 h-8 z M3,11.5 v-10 h8 v2</Geometry>
         <Geometry x:Key="IconPaste">M5.5,3 h-2.5 v11.5 h10 v-11.5 h-2.5 M5.5,1.5 h5 v3 h-5 z M5.5,8 h5 M5.5,11 h5</Geometry>
         <Geometry x:Key="IconKeyboard">M1.5,4 h13 v8 h-13 z M4,6.5 h0.5 M6.5,6.5 h0.5 M9,6.5 h0.5 M11.5,6.5 h0.5 M4.5,9.5 h7</Geometry>
-        <Geometry x:Key="IconScaleFit">M1.5,2.5 h13 v11 h-13 z M5,10.5 l6,-5 M8.5,5.5 h2.5 v2.5 M5,8 v2.5 h2.5</Geometry>
+        <Geometry x:Key="IconScaleFit">M2,3 v10 M14,3 v10 M4.5,8 h7 M6.5,6 l-2,2 l2,2 M9.5,6 l2,2 l-2,2</Geometry>
         <Geometry x:Key="IconScaleActual">M2.5,5.5 l1.5,-1 v7 M8,6.5 v0.5 M8,9.5 v0.5 M11,5.5 l1.5,-1 v7</Geometry>
+        <Geometry x:Key="IconMinimize">M3,12 h10</Geometry>
+        <Geometry x:Key="IconMaximize">M3,3 h10 v10 h-10 z M3,5 h10</Geometry>
+        <Geometry x:Key="IconRestore">M2.5,5.5 h8 v8 h-8 z M5.5,5.5 v-3 h8 v8 h-3</Geometry>
         <Geometry x:Key="IconFullScreen">M2,6 v-4 h4 M10,2 h4 v4 M14,10 v4 h-4 M6,14 h-4 v-4</Geometry>
         <Geometry x:Key="IconWindowed">M6,2 v4 h-4 M14,6 h-4 v-4 M10,14 v-4 h4 M2,10 h4 v4</Geometry>
         <Geometry x:Key="IconAbout">M8,1.5 a6.5,6.5 0 1 1 -0.01,0 z M8,7.2 v4.3 M8,4.6 v0.3</Geometry>
@@ -180,6 +183,20 @@
                                 AutomationProperties.Name="Scale"
                                 Click="ScaleButton_Click">
                             <Path Data="{StaticResource IconScaleFit}" Style="{DynamicResource BarIcon}" />
+                        </Button>
+                        <Button x:Name="MinimizeButton"
+                                ToolTip="Minimise"
+                                Style="{DynamicResource BarButton}"
+                                AutomationProperties.Name="Minimise"
+                                Click="MinimizeButton_Click">
+                            <Path Data="{StaticResource IconMinimize}" Style="{DynamicResource BarIcon}" />
+                        </Button>
+                        <Button x:Name="MaximizeButton"
+                                ToolTip="Maximise"
+                                Style="{DynamicResource BarButton}"
+                                AutomationProperties.Name="Maximise"
+                                Click="MaximizeButton_Click">
+                            <Path Data="{StaticResource IconMaximize}" Style="{DynamicResource BarIcon}" />
                         </Button>
                         <Button x:Name="FullScreenButton"
                                 ToolTip="Full screen"
