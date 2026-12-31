@@ -21,7 +21,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        RodaErrors.Catch(this, "Quadrum");
+        RodaLanguage.Start(Resources);
+        RodaErrors.Catch(this, "Quadrum", RodaLanguage.Norwegian);
 
         if (string.IsNullOrWhiteSpace(_options.ConfigDir)) _options.ConfigDir = RodaSettings.ProgramFolder("Quadrum", _options.ResolveConfigDir());
 

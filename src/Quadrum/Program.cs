@@ -1,6 +1,7 @@
 using System.Windows;
 using Quadrum.Core;
 using Quadrum.Service;
+using Roda.Common;
 
 namespace Quadrum;
 
@@ -12,8 +13,9 @@ public static class Program
         var (options, error) = SessionLaunchParser.Parse(args);
         if (options == null)
         {
+            RodaLanguage.Start(new ResourceDictionary());
             MessageBox.Show( // the look is not loaded yet
-                error ?? "Quadrum needs a session to open (for example: Quadrum.exe --protocol rdp --host 192.168.1.20).",
+                RodaLanguage.Text(error ?? "Quadrum needs a session to open (for example: Quadrum.exe --protocol rdp --host 192.168.1.20)."),
                 "Spoke-Quadrum",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
