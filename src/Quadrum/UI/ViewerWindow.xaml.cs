@@ -1210,6 +1210,7 @@ public partial class ViewerWindow : Window
         {
             string label = string.IsNullOrWhiteSpace(w.ProcessName) ? w.Title : $"{w.Title} ({w.ProcessName})";
             var item = new MenuItem { Header = label, IsChecked = _activeRemoteWindowId == w.WindowId };
+            RodaLanguage.SetKeep(item, true);
             uint wid = w.WindowId;
             string winTitle = w.Title;
             item.Click += async (_, _) =>
@@ -1219,6 +1220,7 @@ public partial class ViewerWindow : Window
                     ? _options.MachineBadge!
                     : _options.DisplayTitle;
                 ApplySingleAppChrome(true, badge);
+                RodaLanguage.SetKeep(TitleText, true);
                 TitleText.Text = winTitle;
                 Title = $"{winTitle} ({badge})";
                 await client.StartStreamAsync(wid, 30, !client.IsAudioMuted);
@@ -1323,6 +1325,7 @@ public partial class ViewerWindow : Window
         session.TitleChanged += t => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_terminalSession, session) || string.IsNullOrWhiteSpace(t)) return;
+            RodaLanguage.SetKeep(TitleText, true);
             TitleText.Text = t;
             Title = t;
         });

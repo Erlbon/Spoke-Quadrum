@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Roda.Common;
 
 namespace Quadrum.Rdp;
 
@@ -35,8 +36,8 @@ internal sealed record RdpSignIn(string User, string Password, bool Remember)
         {
             Size = Marshal.SizeOf<BoxText>(),
             Owner = owner,
-            Message = $"These credentials will be used to connect to {computer}.",
-            Caption = "Enter your credentials",
+            Message = RodaLanguage.Text($"These credentials will be used to connect to {computer}."),
+            Caption = RodaLanguage.Text("Enter your credentials"),
         };
         uint filledSize = 0;
         CredPackAuthenticationBufferW(0, user ?? "", "", IntPtr.Zero, ref filledSize);
