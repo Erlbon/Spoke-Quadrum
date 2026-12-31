@@ -2,7 +2,8 @@
 # licence texts of all that is in it. Does nothing when that control was built from the same commit, patch and script.
 # Built here and not taken ready-made: the published control prints without Easy Print, and files printed on the far
 # computer came out empty. native\ironrdp-easy-print.patch switches it on for all printers, and lets a printer ask for
-# a file name without the far computer giving up and printing again.
+# a file name without the far computer giving up and printing again. It also announces device redirection whenever sound
+# is on: without it Windows never sends any sound.
 # Needs Rust 1.94 or newer (MSVC), and Visual Studio's C++ tools with CMake and a Windows SDK.
 $ErrorActionPreference = 'Stop'
 $Commit = '446575d60e9784f7a66fb8a0abe0d8e7f60a967d'   # master on 28 December 2026

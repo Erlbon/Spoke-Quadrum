@@ -71,7 +71,9 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 - It forwards Windows keys only in full screen, through Quadrum's own keyboard hook.
 - IronRDP never remembers a password, so Quadrum asks for it in Windows' own box. It saves the password after the other
   computer has accepted it, as `Spoke-Quadrum:<user>@<host>:<port>`, and removes it when the computer refuses it.
-- IronRDP is built from source with `native/ironrdp-easy-print.patch`. Without it, files printed on the other computer are empty.
+- IronRDP is built from source with `native/ironrdp-easy-print.patch`. Without it, files printed on the other computer are empty,
+  and there is no sound when drives, printers and smart cards are all off: Windows sends sound only to a client that announces
+  device redirection (RDPDR).
 - `--screens` sets `UseMultimon` and `SelectedMonitors`.
 - `--rd-gateway` sets `TransportSettings2`. Roda's session JSON can do the same.
 
