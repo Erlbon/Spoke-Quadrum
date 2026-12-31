@@ -41,7 +41,7 @@
         <Geometry x:Key="IconDisconnect">M3.6,8.4 l4,4 l-1.2,1.2 a2.83,2.83 0 0 1 -4,-4 z M2.4,13.6 l-1.4,1.4 M5.2,10 l1.6,-1.6 M6,10.8 l1.6,-1.6 M8.4,3.6 l4,4 l1.2,-1.2 a2.83,2.83 0 0 0 -4,-4 z M13.6,2.4 l1.4,-1.4</Geometry>
     </Window.Resources>
 
-    <Border x:Name="OuterFrame" BorderBrush="{DynamicResource QuadrumBarEdge}" BorderThickness="1">
+    <Border x:Name="OuterFrame" BorderBrush="{DynamicResource RodaBarLine}" BorderThickness="1">
         <Grid x:Name="RootGrid">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -54,8 +54,8 @@
                     Grid.Row="0"
                     Height="4"
                     Visibility="Collapsed"
-                    Background="{DynamicResource QuadrumSurface}"
-                    BorderBrush="{DynamicResource QuadrumAccent}"
+                    Background="{DynamicResource SettingsContentBackground}"
+                    BorderBrush="{DynamicResource RodaAccent}"
                     BorderThickness="0,1,0,1"
                     MouseEnter="TopBorderlineTrigger_MouseEnter" />
 
@@ -65,7 +65,7 @@
                     Grid.Row="1"
                     Height="4"
                     Background="{DynamicResource QuadrumCanvasBg}"
-                    BorderBrush="{DynamicResource QuadrumBarEdge}"
+                    BorderBrush="{DynamicResource RodaBarLine}"
                     BorderThickness="0,1,0,0"
                     Visibility="Collapsed"
                     MouseEnter="TopBorderlineTrigger_MouseEnter" />
@@ -88,7 +88,7 @@
                         MouseLeave="ChromeHost_MouseLeave">
                 <Grid x:Name="TopChromeBar"
                       Height="28"
-                      Background="{DynamicResource QuadrumBarBg}"
+                      Background="{DynamicResource RodaBarBack}"
                       MouseLeftButtonDown="TopChromeBar_MouseLeftButtonDown">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -103,7 +103,7 @@
                                  Margin="0,0,7,0" />
                         <TextBlock x:Name="TitleText"
                                    Text="Remote session"
-                                   Foreground="{DynamicResource QuadrumText}"
+                                   Foreground="{DynamicResource RodaBarText}"
                                    FontWeight="SemiBold"
                                    FontSize="13"
                                    VerticalAlignment="Center"
@@ -116,7 +116,7 @@
                                 Margin="8,0,0,0"
                                 VerticalAlignment="Center">
                             <TextBlock x:Name="MachineBadgeText"
-                                       Foreground="{DynamicResource QuadrumAccent}"
+                                       Foreground="{DynamicResource RodaAccent}"
                                        FontFamily="{DynamicResource QuadrumSmallFont}"
                                        FontSize="11"
                                        FontWeight="SemiBold" />
@@ -130,14 +130,14 @@
                                 VerticalAlignment="Center"
                                 ToolTip="The person at the other computer lets you look, but not use the mouse and keyboard">
                             <TextBlock Text="View only"
-                                       Foreground="{DynamicResource QuadrumAccent}"
+                                       Foreground="{DynamicResource RodaAccent}"
                                        FontFamily="{DynamicResource QuadrumSmallFont}"
                                        FontSize="11"
                                        FontWeight="SemiBold" />
                         </deco:DecoBorder>
                         <TextBlock x:Name="ProtocolTagText"
                                    Text="VNC"
-                                   Foreground="{DynamicResource QuadrumSubtext}"
+                                   Foreground="{DynamicResource RodaBarMuted}"
                                    FontFamily="{DynamicResource QuadrumSmallFont}"
                                    FontSize="11"
                                    Margin="8,0,0,0"
@@ -229,7 +229,7 @@
                         </Button>
                         <Button x:Name="DisconnectButton"
                                 ToolTip="Disconnect"
-                                Foreground="{DynamicResource QuadrumDangerText}"
+                                Foreground="{DynamicResource RodaBarBatteryLow}"
                                 Style="{DynamicResource BarButton}"
                                 AutomationProperties.Name="Disconnect"
                                 Margin="0"
@@ -241,15 +241,15 @@
 
                 <!-- 2723: Thin double-line ornament separating chrome from remote picture -->
                 <Border Height="4"
-                        Background="{DynamicResource QuadrumSurface}"
-                        BorderBrush="{DynamicResource QuadrumDoubleLine}"
+                        Background="{DynamicResource SettingsContentBackground}"
+                        BorderBrush="{DynamicResource RodaBarLine}"
                         BorderThickness="0,1,0,1" />
 
                 <!-- 2915A / 2565A: Top reconnect strip right beneath the chrome bar -->
                 <Border x:Name="ReconnectStrip"
                         Visibility="Collapsed"
-                        Background="{DynamicResource QuadrumStripBg}"
-                        BorderBrush="{DynamicResource QuadrumAccent}"
+                        Background="{DynamicResource RodaBarPanel}"
+                        BorderBrush="{DynamicResource RodaAccent}"
                         BorderThickness="0,0,0,1"
                         Padding="10,5">
                     <Grid>
@@ -259,7 +259,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="ReconnectText"
                                    Grid.Column="0"
-                                   Foreground="{DynamicResource QuadrumText}"
+                                   Foreground="{DynamicResource RodaBarText}"
                                    FontSize="12"
                                    VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -347,8 +347,8 @@
                         Visibility="Collapsed"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Top"
-                        Background="{DynamicResource QuadrumSurface}"
-                        BorderBrush="{DynamicResource QuadrumBarEdge}"
+                        Background="{DynamicResource SettingsContentBackground}"
+                        BorderBrush="{DynamicResource RodaBarLine}"
                         BorderThickness="1"
                         CornerRadius="6"
                         Margin="0,-7,0,0"

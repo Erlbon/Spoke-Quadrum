@@ -4,6 +4,7 @@ using System.Windows;
 using Quadrum.Core;
 using Quadrum.Host;
 using Quadrum.UI;
+using Roda.Common;
 
 namespace Quadrum;
 
@@ -21,9 +22,8 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        string themeUri = _options.ParsedTheme == ViewerTheme.Dark
-            ? "Themes/Dark.xaml"
-            : "Themes/MetalLight.xaml";
+        bool dark = _options.ParsedTheme is { } theme ? theme == ViewerTheme.Dark : RodaSettings.IsDark;
+        string themeUri = dark ? "Themes/Dark.xaml" : "Themes/MetalLight.xaml";
         foreach (string uri in new[] { themeUri, "Themes/Controls.xaml" })
             Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(uri, UriKind.Relative) });
 

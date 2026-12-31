@@ -51,7 +51,7 @@ public sealed class SessionLaunchOptions
     public string Host { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 5900;
     public string? Username { get; set; }
-    public string Theme { get; set; } = "metal-light";
+    public string? Theme { get; set; }
     public bool FullScreen { get; set; }
     public string Scale { get; set; } = "fit";
 
@@ -117,10 +117,11 @@ public sealed class SessionLaunchOptions
         _ => SessionProtocol.Vnc,
     };
 
+    /// <summary>Null when nobody named a theme: then Roda's settings decide, or Windows.</summary>
     [JsonIgnore]
-    public ViewerTheme ParsedTheme =>
-        string.Equals(Theme, "dark", StringComparison.OrdinalIgnoreCase)
-            ? ViewerTheme.Dark
+    public ViewerTheme? ParsedTheme =>
+        string.IsNullOrWhiteSpace(Theme) ? null
+            : string.Equals(Theme, "dark", StringComparison.OrdinalIgnoreCase) ? ViewerTheme.Dark
             : ViewerTheme.MetalLight;
 
     [JsonIgnore]
@@ -251,7 +252,7 @@ public static class SessionLaunchParser
                     opts.MachineId = Next() ?? "";
                     break;
                 case "--theme":
-                    opts.Theme = Next() ?? "metal-light";
+                    opts.Theme = Next();
                     break;
                 case "--scale":
                     opts.Scale = Next() ?? "fit";
@@ -366,7 +367,7 @@ public static class SessionLaunchParser
                 opts.Username ??= fromFile.Username;
                 if (opts.Title == "Remote session" && !string.IsNullOrWhiteSpace(fromFile.Title)) opts.Title = fromFile.Title;
                 if (string.IsNullOrWhiteSpace(opts.MachineId)) opts.MachineId = fromFile.MachineId;
-                if (opts.Theme == "metal-light" && !string.IsNullOrWhiteSpace(fromFile.Theme)) opts.Theme = fromFile.Theme;
+                opts.Theme ??= fromFile.Theme;
                 if (!opts.FullScreen) opts.FullScreen = fromFile.FullScreen;
                 if (opts.Scale == "fit" && !string.IsNullOrWhiteSpace(fromFile.Scale)) opts.Scale = fromFile.Scale;
                 if (!opts.SingleApp) opts.SingleApp = fromFile.SingleApp;

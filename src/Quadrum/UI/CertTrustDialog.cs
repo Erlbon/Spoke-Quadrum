@@ -129,7 +129,7 @@ public sealed class CertTrustDialog : Window
             Margin = new Thickness(0, 0, 8, 0),
         };
         if (changed)
-            trustBtn.SetResourceReference(ForegroundProperty, "QuadrumDangerText");
+            trustBtn.SetResourceReference(ForegroundProperty, "RodaBarBatteryLow");
         AutomationProperties.SetName(trustBtn, (string)trustBtn.Content);
         trustBtn.Click += (_, _) =>
         {

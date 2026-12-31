@@ -38,7 +38,7 @@ public sealed class StartWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         SetResourceReference(StyleProperty, "RodaDialog");
 
-        _problem.SetResourceReference(TextBlock.ForegroundProperty, "QuadrumDangerText");
+        _problem.SetResourceReference(TextBlock.ForegroundProperty, "RodaBarBatteryLow");
         AutomationProperties.SetLiveSetting(_problem, AutomationLiveSetting.Assertive);
 
         var connect = new Button { Content = "Connect", IsDefault = true, IsEnabled = false, MinWidth = 86 };
@@ -202,7 +202,7 @@ public sealed class StartWindow : Window
     private static TextBlock Quiet(string text)
     {
         var block = new TextBlock { Text = text, FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-        block.SetResourceReference(TextBlock.ForegroundProperty, "QuadrumSubtext");
+        block.SetResourceReference(TextBlock.ForegroundProperty, "RodaBarMuted");
         return block;
     }
 }

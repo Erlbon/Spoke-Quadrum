@@ -61,8 +61,8 @@ public sealed class SharingSign : Window
                 },
             },
         };
-        frame.SetResourceReference(Border.BackgroundProperty, "QuadrumBarBg");
-        frame.SetResourceReference(Border.BorderBrushProperty, "QuadrumBarEdge");
+        frame.SetResourceReference(Border.BackgroundProperty, "RodaBarBack");
+        frame.SetResourceReference(Border.BorderBrushProperty, "RodaBarLine");
         Content = frame;
 
         MouseLeftButtonDown += (_, _) =>

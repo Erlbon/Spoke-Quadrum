@@ -1,42 +1,14 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <!-- Roda Metal Light theme tokens (docs/design.md §5: daily-driver theme) -->
-  <LinearGradientBrush x:Key="QuadrumBarBg" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#E4E6EA" Offset="0" />
-    <GradientStop Color="#C3C7CD" Offset="1" />
-  </LinearGradientBrush>
-  <SolidColorBrush x:Key="QuadrumBarEdge" Color="#8E949C" />
-  <LinearGradientBrush x:Key="RodaBarRise" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#F2F3F5" Offset="0" />
-    <GradientStop Color="#D3D6DB" Offset="1" />
-  </LinearGradientBrush>
-  <LinearGradientBrush x:Key="MenuHeaderButtonRaised" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#FAFBFC" Offset="0" />
-    <GradientStop Color="#DCE0E6" Offset="1" />
-  </LinearGradientBrush>
-  <LinearGradientBrush x:Key="MenuHeaderButtonSunken" StartPoint="0,0" EndPoint="0,1">
-    <GradientStop Color="#C4C8CF" Offset="0" />
-    <GradientStop Color="#DCE0E5" Offset="1" />
-  </LinearGradientBrush>
-  <SolidColorBrush x:Key="RodaBarLine" Color="#9AA0A8" />
-  <SolidColorBrush x:Key="RodaBarText" Color="#1D2330" />
-  <SolidColorBrush x:Key="RodaBarAmber" Color="#3C5F86" />
-  <SolidColorBrush x:Key="RodaAccent" Color="#3C5F86" />
-  <SolidColorBrush x:Key="SettingsTextBoxBackground" Color="#FFFFFF" />
-  <SolidColorBrush x:Key="RodaBarHoverLine" Color="#7D848E" />
-  <SolidColorBrush x:Key="RodaBarPanel" Color="#E9EBEE" />
-  <SolidColorBrush x:Key="QuadrumSurface" Color="#E7E9ED" />
-  <SolidColorBrush x:Key="QuadrumStripBg" Color="#E9ECEF" />
-  <SolidColorBrush x:Key="QuadrumText" Color="#1D2330" />
-  <SolidColorBrush x:Key="QuadrumSubtext" Color="#4A505B" />
-  <SolidColorBrush x:Key="QuadrumAccent" Color="#3C5F86" />
+  <!-- Roda's colours, and what only a remote session has -->
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Quadrum;component/Roda-Look/MetalLight.xaml" />
+  </ResourceDictionary.MergedDictionaries>
   <SolidColorBrush x:Key="QuadrumBadgeBg" Color="#243C5F86" />
-  <SolidColorBrush x:Key="QuadrumDoubleLine" Color="#9AA0A8" />
   <SolidColorBrush x:Key="QuadrumOkDot" Color="#2D7A4F" />
   <SolidColorBrush x:Key="QuadrumTalkBg" Color="#2D7A4F" />
   <SolidColorBrush x:Key="QuadrumTalkEdge" Color="#1F5A39" />
   <SolidColorBrush x:Key="QuadrumTalkText" Color="#FFFFFF" />
   <SolidColorBrush x:Key="QuadrumWarnDot" Color="#A66B14" />
-  <SolidColorBrush x:Key="QuadrumDangerText" Color="#A63A3A" />
   <SolidColorBrush x:Key="QuadrumCanvasBg" Color="#141923" />
 </ResourceDictionary>

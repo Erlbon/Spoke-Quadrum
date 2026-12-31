@@ -229,7 +229,7 @@ public sealed class HostStatusWindow : Window
         if (visitors.Length == 0)
         {
             var nobody = new TextBlock { Text = "Nobody is connected", FontSize = 12 };
-            nobody.SetResourceReference(TextBlock.ForegroundProperty, "QuadrumSubtext");
+            nobody.SetResourceReference(TextBlock.ForegroundProperty, "RodaBarMuted");
             _visitorRows.Children.Add(nobody);
         }
         _sign.ShowFor(visitors);
@@ -267,7 +267,7 @@ public sealed class HostStatusWindow : Window
         };
 
         var where = new Run($"  {visitor.Address}, since {visitor.Since:HH:mm}") { FontSize = 12 };
-        where.SetResourceReference(TextElement.ForegroundProperty, "QuadrumSubtext");
+        where.SetResourceReference(TextElement.ForegroundProperty, "RodaBarMuted");
         var who = new TextBlock(new Run(visitor.Name) { FontWeight = FontWeights.SemiBold })
         {
             Inlines = { where },
@@ -306,7 +306,7 @@ public sealed class HostStatusWindow : Window
         row.Children.Add(_talk);
         row.Children.Add(_talkText);
         var rule = new Border { Height = 4, BorderThickness = new Thickness(0, 1, 0, 1), Margin = new Thickness(0, 6, 0, 0) };
-        rule.SetResourceReference(Border.BorderBrushProperty, "QuadrumDoubleLine");
+        rule.SetResourceReference(Border.BorderBrushProperty, "RodaBarLine");
         return new StackPanel { Children = { rule, row } };
     }
 
