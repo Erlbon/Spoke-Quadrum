@@ -6,19 +6,22 @@
     <GradientStop Color="#C3C7CD" Offset="1" />
   </LinearGradientBrush>
   <SolidColorBrush x:Key="QuadrumBarEdge" Color="#8E949C" />
-  <LinearGradientBrush x:Key="QuadrumButtonBg" StartPoint="0,0" EndPoint="0,1">
+  <LinearGradientBrush x:Key="RodaBarRise" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#F2F3F5" Offset="0" />
     <GradientStop Color="#D3D6DB" Offset="1" />
   </LinearGradientBrush>
-  <LinearGradientBrush x:Key="QuadrumButtonHoverBg" StartPoint="0,0" EndPoint="0,1">
+  <LinearGradientBrush x:Key="MenuHeaderButtonRaised" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#FAFBFC" Offset="0" />
     <GradientStop Color="#DCE0E6" Offset="1" />
   </LinearGradientBrush>
-  <LinearGradientBrush x:Key="QuadrumButtonPressedBg" StartPoint="0,0" EndPoint="0,1">
+  <LinearGradientBrush x:Key="MenuHeaderButtonSunken" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#C4C8CF" Offset="0" />
     <GradientStop Color="#DCE0E5" Offset="1" />
   </LinearGradientBrush>
-  <SolidColorBrush x:Key="QuadrumButtonEdge" Color="#9AA0A8" />
+  <SolidColorBrush x:Key="RodaBarLine" Color="#9AA0A8" />
+  <SolidColorBrush x:Key="RodaBarText" Color="#1D2330" />
+  <SolidColorBrush x:Key="RodaBarAmber" Color="#3C5F86" />
+  <SolidColorBrush x:Key="RodaAccent" Color="#3C5F86" />
   <SolidColorBrush x:Key="QuadrumFieldBg" Color="#FFFFFF" />
   <SolidColorBrush x:Key="QuadrumSurface" Color="#E7E9ED" />
   <SolidColorBrush x:Key="QuadrumStripBg" Color="#E9ECEF" />

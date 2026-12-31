@@ -70,6 +70,13 @@ public sealed class TalkButton : Button
         change();
         if (_switch.IsOn == IsTalking) return;
         SetValue(IsTalkingKey, _switch.IsOn);
+        // The pointer rests on it after a click: without this the button's lit and pressed looks would hide that the microphone is on.
+        if (_switch.IsOn)
+        {
+            Resources["MenuHeaderButtonRaised"] = Resources["MenuHeaderButtonSunken"] = TryFindResource("QuadrumTalkBg");
+            Resources["RodaAccent"] = TryFindResource("QuadrumTalkEdge");
+        }
+        else Resources.Clear();
         TalkingChanged?.Invoke(_switch.IsOn);
     }
 
