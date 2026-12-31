@@ -5,6 +5,7 @@
                     xmlns:deco="clr-namespace:Roda.Common">
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="/Quadrum;component/Roda-Look/Buttons.xaml" />
+        <ResourceDictionary Source="/Quadrum;component/Roda-Look/Inputs.xaml" />
     </ResourceDictionary.MergedDictionaries>
     <!-- 2720, 2725: Jost, and Atkinson Hyperlegible Next at 11 and below -->
     <FontFamily x:Key="QuadrumFont">pack://application:,,,/Quadrum;component/Fonts/#Jost, Segoe UI</FontFamily>
@@ -171,76 +172,9 @@
         <Setter Property="StrokeLineJoin" Value="Round" />
     </Style>
 
-    <ControlTemplate x:Key="FieldTemplate" TargetType="Control">
-        <deco:DecoBorder x:Name="Bd"
-                      CornerRadius="4"
-                      Background="{TemplateBinding Background}"
-                      BorderBrush="{TemplateBinding BorderBrush}"
-                      BorderThickness="{TemplateBinding BorderThickness}">
-            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
-        </deco:DecoBorder>
-        <ControlTemplate.Triggers>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource QuadrumAccent}" />
-            </Trigger>
-        </ControlTemplate.Triggers>
-    </ControlTemplate>
-    <Style x:Key="Field" TargetType="Control">
-        <Setter Property="Background" Value="{DynamicResource QuadrumFieldBg}" />
-        <Setter Property="Foreground" Value="{DynamicResource QuadrumText}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource RodaBarLine}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Padding" Value="6,4" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Template" Value="{StaticResource FieldTemplate}" />
-    </Style>
-    <Style TargetType="PasswordBox" BasedOn="{StaticResource Field}">
-        <Setter Property="CaretBrush" Value="{DynamicResource QuadrumText}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource QuadrumAccent}" />
-    </Style>
-    <Style TargetType="TextBox" BasedOn="{StaticResource Field}">
-        <Setter Property="CaretBrush" Value="{DynamicResource QuadrumText}" />
-        <Setter Property="SelectionBrush" Value="{DynamicResource QuadrumAccent}" />
-        <Style.Triggers>
-            <!-- only to be read: no fill, as in Roda -->
-            <Trigger Property="IsReadOnly" Value="True">
-                <Setter Property="Background" Value="Transparent" />
-            </Trigger>
-        </Style.Triggers>
-    </Style>
-
-    <Style TargetType="CheckBox">
-        <Setter Property="Foreground" Value="{DynamicResource QuadrumText}" />
-        <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="CheckBox">
-                    <DockPanel Background="Transparent">
-                        <deco:DecoBorder x:Name="Box" Width="16" Height="16" CornerRadius="3" BorderThickness="1"
-                                      Background="{DynamicResource QuadrumFieldBg}" BorderBrush="{DynamicResource RodaBarLine}">
-                            <Path x:Name="Tick" Data="M3.5,7.5 L6.5,10.5 L11.5,4.5" Stroke="{DynamicResource QuadrumSurface}" StrokeThickness="2"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Visibility="Hidden" />
-                        </deco:DecoBorder>
-                        <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Box" Property="Background" Value="{DynamicResource QuadrumAccent}" />
-                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
-                        </Trigger>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource QuadrumAccent}" />
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource QuadrumText}" />
-                            <Setter TargetName="Box" Property="BorderThickness" Value="2" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
+    <Style TargetType="TextBox" BasedOn="{StaticResource RodaTextBox}" />
+    <Style TargetType="PasswordBox" BasedOn="{StaticResource RodaPasswordBox}" />
+    <Style TargetType="CheckBox" BasedOn="{StaticResource RodaCheckBox}" />
 
     <Style TargetType="Hyperlink">
         <Setter Property="Foreground" Value="{DynamicResource QuadrumAccent}" />

@@ -22,7 +22,9 @@
   <SolidColorBrush x:Key="RodaBarText" Color="#1D2330" />
   <SolidColorBrush x:Key="RodaBarAmber" Color="#3C5F86" />
   <SolidColorBrush x:Key="RodaAccent" Color="#3C5F86" />
-  <SolidColorBrush x:Key="QuadrumFieldBg" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="SettingsTextBoxBackground" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="RodaBarHoverLine" Color="#7D848E" />
+  <SolidColorBrush x:Key="RodaBarPanel" Color="#E9EBEE" />
   <SolidColorBrush x:Key="QuadrumSurface" Color="#E7E9ED" />
   <SolidColorBrush x:Key="QuadrumStripBg" Color="#E9ECEF" />
   <SolidColorBrush x:Key="QuadrumText" Color="#1D2330" />
