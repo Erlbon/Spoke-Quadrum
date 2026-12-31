@@ -185,6 +185,7 @@ public static class SessionLaunchParser
         bool sawProtocol = false;
         bool sawHost = false;
         bool sawPort = false;
+        bool sawShare = false;
         string? sessionFile = null;
         bool deleteFile = false;
 
@@ -300,6 +301,12 @@ public static class SessionLaunchParser
                         opts.Screens = new ScreenSelectionOptions { Mode = "selected", MonitorIndices = indices };
                     }
                     break;
+                case "--share":
+                    if (DeviceRedirectionOptions.ParseShared(Next()) is not { } shared)
+                        return (null, "Invalid --share value (expected 'none', or names such as 'clipboard,sound,microphone,camera,printers,smart-cards,C:').");
+                    opts.Devices = shared;
+                    sawShare = true;
+                    break;
                 case "--rd-gateway":
                     string? gwHost = Next();
                     if (!string.IsNullOrWhiteSpace(gwHost))
@@ -374,7 +381,7 @@ public static class SessionLaunchParser
                 opts.MachineBadge ??= fromFile.MachineBadge;
                 opts.AppUserModelId ??= fromFile.AppUserModelId;
                 if (opts.RemoteWindowId == 0) opts.RemoteWindowId = fromFile.RemoteWindowId;
-                if (fromFile.Devices != null) opts.Devices = fromFile.Devices;
+                if (!sawShare && fromFile.Devices != null) opts.Devices = fromFile.Devices;
                 if (fromFile.Screens != null) opts.Screens = fromFile.Screens;
                 opts.Gateway ??= fromFile.Gateway;
                 if (opts.WebPort == 0 && fromFile.WebPort is >= 1 and <= 65535) opts.WebPort = fromFile.WebPort;

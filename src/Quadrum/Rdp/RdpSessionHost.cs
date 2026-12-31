@@ -30,6 +30,7 @@ public sealed class RdpSessionHost : IDisposable
     private bool _userClosed;
     private bool _disposed;
     private bool _switchingKeyCapture;
+    private bool _connectingAgain;
 
     public UIElement Element => _host;
 
@@ -98,10 +99,9 @@ public sealed class RdpSessionHost : IDisposable
         // 2562A: Per-computer device redirection choices.
         // Keep global RedirectDrives off and toggle individual drives via IMsRdpDriveCollection below
         // so only the drives picked by the user are redirected.
-        var dev = _options.Devices ?? new DeviceRedirectionOptions();
+        var dev = _options.Devices;
         adv.RedirectClipboard = dev.Clipboard;
         adv.AudioRedirectionMode = dev.AudioPlayback ? 0u : 2u; // 0 = bring to this computer, 2 = do not play
-        adv.AudioCaptureRedirectionMode = dev.Microphone;
         adv.RedirectPrinters = dev.Printers;
         adv.RedirectSmartCards = dev.SmartCards;
         adv.RedirectDrives = false;
@@ -224,15 +224,17 @@ public sealed class RdpSessionHost : IDisposable
             bool wasConnected = _connected;
             _connected = _signedIn = false;
             _lineCheck.Stop();
+            if (_connectingAgain)
+            {
+                _connectingAgain = false;
+                ConnectOnceClosed(refused: false);
+                return;
+            }
             string why = _rdp.GetErrorDescription((uint)e.discReason, (uint)_rdp.ExtendedDisconnectReason);
             if (!_userClosed && RdpDisconnect.IsRefusedSignIn(why))
             {
                 RdpSignIn.Forget(SignInTarget);
-                _host.Dispatcher.BeginInvoke(() =>
-                {
-                    try { SignInAndConnect(refused: true); }
-                    catch (Exception ex) { Disconnected?.Invoke($"Could not start Remote Desktop: {ex.Message}", QuadrumExitCodes.ConnectFailed, 0); }
-                });
+                ConnectOnceClosed(refused: true);
                 return;
             }
             if (RdpDisconnect.IsSignOut((int)_rdp.ExtendedDisconnectReason))
@@ -252,6 +254,26 @@ public sealed class RdpSessionHost : IDisposable
         };
     }
 
+    // The control cannot connect inside its own message that it is disconnected
+    private void ConnectOnceClosed(bool refused) => _host.Dispatcher.BeginInvoke(() =>
+    {
+        try { SignInAndConnect(refused); }
+        catch (Exception ex) { Disconnected?.Invoke($"Could not start Remote Desktop: {ex.Message}", QuadrumExitCodes.ConnectFailed, 0); }
+    });
+
+    /// <summary>
+    /// Connects again with the microphone: the control offers one only when it connects. False when the line is down;
+    /// the next try then brings it.
+    /// </summary>
+    public bool ConnectAgainWithMicrophone()
+    {
+        _options.Devices.Microphone = true;
+        if (!_connected) return false;
+        _connectingAgain = true;
+        _rdp.Disconnect();
+        return true;
+    }
+
     /// <summary>The control has no box that remembers a password, so Quadrum asks and hands it over.</summary>
     private void SignInAndConnect(bool refused)
     {
@@ -267,6 +289,7 @@ public sealed class RdpSessionHost : IDisposable
             return;
         }
         _rdp.UserName = _signIn.User;
+        _rdp.AdvancedSettings9.AudioCaptureRedirectionMode = _options.Devices.Microphone;
         ((IMsRdpClientNonScriptable5)_rdp.GetOcx()!).ClearTextPassword = _signIn.Password;
         _rdp.Connect();
     }

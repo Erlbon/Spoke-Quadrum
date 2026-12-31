@@ -46,6 +46,8 @@ public partial class ViewerWindow : Window
     private VncKeyboard? _vncKeyboard;
     private WindowsClipboard? _clipboard;
     private RdpSessionHost? _rdpHost;
+    private OwnSound? _rdpSound;
+    private OwnSound? _rdpMicrophone;
     private readonly ReconnectPolicy _rdpReconnect = new();
     private readonly DispatcherTimer _rdpRetryTimer;
     private TerminalEngineSession? _terminalSession;
@@ -266,6 +268,14 @@ public partial class ViewerWindow : Window
         PlaceholderText.Text = $"Connecting to {_options.DisplayTitle} via RDP…";
         PlaceholderText.Visibility = Visibility.Visible;
 
+        if (_options.Devices.AudioPlayback)
+        {
+            _rdpSound ??= new OwnSound(OwnSound.Flow.Playback);
+            AudioButton.Visibility = Visibility.Visible;
+        }
+        MicrophoneButton.ToolTip = "Microphone. Click to turn it on or off, or hold to talk.";
+        if (_options.Devices.Microphone) UseRdpMicrophone();
+
         var host = new RdpSessionHost(_options);
         _rdpHost = host;
         RdpSurfaceHost.Content = host.Element;
@@ -275,6 +285,7 @@ public partial class ViewerWindow : Window
             if (!ReferenceEquals(_rdpHost, host)) return;
             _rdpRetryTimer.Stop();
             _rdpReconnect.MarkConnected();
+            MicrophoneButton.Visibility = Visibility.Visible;
             ExitCode = QuadrumExitCodes.NormalClose;
             StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "QuadrumOkDot");
             PlaceholderText.Visibility = Visibility.Collapsed;
@@ -362,6 +373,39 @@ public partial class ViewerWindow : Window
             PlaceholderText.Text = $"Could not start Remote Desktop: {ex.Message}";
             PlaceholderText.Visibility = Visibility.Visible;
         }
+    }
+
+    private void UseRdpMicrophone()
+    {
+        _rdpMicrophone ??= new OwnSound(OwnSound.Flow.Microphone);
+        MicrophoneButton.TurnOn();
+    }
+
+    private void RdpTalkingChanged(bool talking)
+    {
+        if (_rdpMicrophone != null)
+        {
+            _rdpMicrophone.Muted = !talking;
+            return;
+        }
+        if (!talking) return;
+        MicrophoneButton.TurnOff();
+        Dispatcher.BeginInvoke(AskForRdpMicrophone); // the mouse button is still down
+    }
+
+    private void AskForRdpMicrophone()
+    {
+        if (RodaQuestion.Ask(this, $"{_options.DisplayTitle} does not get your microphone now. Quadrum has to connect again to share it. "
+                + "Your programs there stay open, and can then hear you until you turn the microphone off here.",
+                "Quadrum", "Connect with microphone") != true) return;
+        if (_rdpHost == null) return; // closed while the question was open
+        bool connectsNow = _rdpHost.ConnectAgainWithMicrophone();
+        UseRdpMicrophone();
+        if (!connectsNow) return;
+        ReconnectText.Text = $"Connecting to {_options.DisplayTitle} with your microphone…";
+        StopReconnectButton.Visibility = ReconnectNowButton.Visibility = Visibility.Collapsed;
+        ShowReconnectBanner();
+        if (_rdpMicrophone!.MutedInWindows() == null) TalkButton.ShowMicrophoneFailed(this);
     }
 
     // The same control keeps what was typed at sign-in; a new one would ask for it again
@@ -551,6 +595,11 @@ public partial class ViewerWindow : Window
 
     private void MicrophoneButton_TalkingChanged(bool talking)
     {
+        if (_rdpHost != null)
+        {
+            RdpTalkingChanged(talking);
+            return;
+        }
         _quadrumClient?.SetTalking(talking);
         UpdateTalkSign();
     }
@@ -1181,9 +1230,10 @@ public partial class ViewerWindow : Window
 
     private void AudioButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_quadrumClient == null) return;
-        bool nextMuted = !_quadrumClient.IsAudioMuted;
-        _quadrumClient.SetAudioMuted(nextMuted);
+        bool nextMuted;
+        if (_rdpSound != null) nextMuted = _rdpSound.Muted = !_rdpSound.Muted;
+        else if (_quadrumClient != null) _quadrumClient.SetAudioMuted(nextMuted = !_quadrumClient.IsAudioMuted);
+        else return;
         SetBarIcon(AudioButton, nextMuted ? "IconSoundMuted" : "IconSoundOn", nextMuted ? "Sound: muted" : "Sound: on");
     }
 
@@ -1613,6 +1663,8 @@ public partial class ViewerWindow : Window
         RdpSurfaceHost.Content = null;
         _rdpHost?.Dispose();
         _rdpHost = null;
+        _rdpSound?.Dispose();
+        _rdpMicrophone?.Dispose();
         DisposeTerminalSession();
         _loopbackDriver?.Dispose();
         _videoRenderer?.Dispose();

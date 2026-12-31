@@ -32,6 +32,11 @@ public sealed class TalkButton : Button
 
     public void TurnOff() => Change(_switch.TurnOff);
 
+    public void TurnOn()
+    {
+        if (!IsTalking) Change(_switch.Toggle);
+    }
+
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         e.Handled = true; // the mouse is followed here; OnClick is for the keyboard and screen readers

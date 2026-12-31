@@ -23,6 +23,46 @@ public sealed class DeviceRedirectionOptions
     public bool Usb { get; set; }
     public List<string> Drives { get; set; } = [];
 
+    /// <summary>For <c>--share</c>: names and drives such as <c>clipboard,sound,C:</c>, or <c>none</c>. Null when a name is unknown.</summary>
+    public static DeviceRedirectionOptions? ParseShared(string? list)
+    {
+        var shared = new DeviceRedirectionOptions { Clipboard = false, AudioPlayback = false };
+        string[] names = (list ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length == 0) return null;
+        foreach (string name in names)
+        {
+            switch (name.ToLowerInvariant())
+            {
+                case "none": break;
+                case "clipboard": shared.Clipboard = true; break;
+                case "sound": shared.AudioPlayback = true; break;
+                case "microphone": shared.Microphone = true; break;
+                case "camera": shared.Camera = true; break;
+                case "printers": shared.Printers = true; break;
+                case "smart-cards": shared.SmartCards = true; break;
+                default:
+                    if (name.Length != 2 || name[1] != ':' || NormalizeDriveLetter(name) is not { } letter) return null;
+                    shared.Drives.Add($"{letter}:");
+                    break;
+            }
+        }
+        return shared;
+    }
+
+    /// <summary>The list that <see cref="ParseShared"/> reads.</summary>
+    public string ToSharedList()
+    {
+        List<string> names = [];
+        if (Clipboard) names.Add("clipboard");
+        if (AudioPlayback) names.Add("sound");
+        if (Microphone) names.Add("microphone");
+        if (Camera) names.Add("camera");
+        if (Printers) names.Add("printers");
+        if (SmartCards) names.Add("smart-cards");
+        names.AddRange(Drives);
+        return names.Count > 0 ? string.Join(',', names) : "none";
+    }
+
     /// <summary>
     /// Extracts a normalized uppercase drive letter (e.g. <c>'C'</c>) from inputs such as
     /// <c>"C"</c>, <c>"c:"</c>, <c>"C:\"</c>, or RDP's <c>"Local Disk (C:)"</c>. Returns <c>null</c> if invalid.

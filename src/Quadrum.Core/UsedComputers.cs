@@ -2,7 +2,8 @@ using System.Text.Json;
 
 namespace Quadrum.Core;
 
-public sealed record UsedComputer(string Protocol, string Host, int Port, string? User);
+/// <param name="Shared">What a Remote Desktop computer gets from this PC, as for <c>--share</c>. Null for the usual.</param>
+public sealed record UsedComputer(string Protocol, string Host, int Port, string? User, string? Shared = null);
 
 /// <summary>The computers opened from the start window, the last one first (card 4449B). Never a password (1810C).</summary>
 public sealed class UsedComputers(string configDir)
@@ -47,6 +48,8 @@ public sealed class UsedComputers(string configDir)
         all.RemoveAll(c => IsSame(c, computer));
         Save(all);
     }
+
+    public UsedComputer? Find(UsedComputer computer) => Read().Find(c => IsSame(c, computer));
 
     private static bool IsSame(UsedComputer a, UsedComputer b) =>
         a.Port == b.Port
