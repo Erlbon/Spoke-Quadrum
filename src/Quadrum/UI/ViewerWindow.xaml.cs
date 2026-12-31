@@ -189,7 +189,7 @@ public partial class ViewerWindow : Window
         IntPtr hwnd = new WindowInteropHelper(this).Handle;
         WindowIdentity.DisableWindowsRounding(hwnd);
         HwndSource.FromHwnd(hwnd)?.AddHook(DisplayMonitors.MaximizeToWorkArea);
-        DisplayMonitors.FitInWorkArea(hwnd);
+        if (!_isFullScreen) DisplayMonitors.FitInWorkArea(hwnd);   // WPF can run Loaded, which starts full screen, before this
         WindowIdentity.SetAppUserModelId(hwnd, _options.EffectiveAppUserModelId);
         _keyboardHook.Attach(hwnd);
         UpdateFullScreenKeyCapture();

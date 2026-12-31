@@ -21,6 +21,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        RodaErrors.Catch(this, "Quadrum");
 
         bool dark = _options.ParsedTheme is { } theme ? theme == ViewerTheme.Dark : RodaSettings.IsDark;
         string themeUri = dark ? "Themes/Dark.xaml" : "Themes/MetalLight.xaml";
@@ -51,6 +52,7 @@ public partial class App : Application
             return;
         }
         MainWindow = win;
+        if (win is ViewerWindow) WindowPlace.Remember(win, "Quadrum");
         win.Closed += (_, _) =>
         {
             if (win is ViewerWindow vw) ExitCode = vw.ExitCode;
