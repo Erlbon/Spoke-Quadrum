@@ -82,7 +82,7 @@ public sealed class SessionLaunchOptions
     /// <summary>Optional config directory override (for Host/TrustedHostStore, card 2771B).</summary>
     public string? ConfigDir { get; set; }
 
-    /// <summary>The folder for trusted computers and the host certificate when running as the signed-in user.</summary>
+    /// <summary>The folder for trusted computers and the host certificate when running as the signed-in user. The windows set the one in Roda's folder first.</summary>
     public string ResolveConfigDir() => !string.IsNullOrWhiteSpace(ConfigDir)
         ? ConfigDir.Trim()
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Spoke-Quadrum");

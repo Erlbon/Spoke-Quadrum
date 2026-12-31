@@ -23,6 +23,8 @@ public partial class App : Application
         base.OnStartup(e);
         RodaErrors.Catch(this, "Quadrum");
 
+        if (string.IsNullOrWhiteSpace(_options.ConfigDir)) _options.ConfigDir = RodaSettings.ProgramFolder("Quadrum", _options.ResolveConfigDir());
+
         bool dark = _options.ParsedTheme is { } theme ? theme == ViewerTheme.Dark : RodaSettings.IsDark;
         string themeUri = dark ? "Themes/Dark.xaml" : "Themes/MetalLight.xaml";
         foreach (string uri in new[] { themeUri, "Themes/Controls.xaml" })

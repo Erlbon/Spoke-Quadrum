@@ -12,7 +12,7 @@ does not use the usual port, type the port after a colon, for example `Work-PC:3
 
 Quadrum keeps the computers that you open there under **Used before**: the name, the kind and the user name, but never a
 password. For Remote Desktop it also keeps what the computer gets from your PC. Press one to connect again, **Change** to
-change that first, or **Remove** to take it out. The list is in the file `used-computers.json` in `%LOCALAPPDATA%\Spoke-Quadrum`.
+change that first, or **Remove** to take it out. The list is in the file `used-computers.json`; see [the files on this PC](SHARE-THIS-PC.md#the-files-on-this-pc).
 
 You can also use commands. Open a terminal in the folder of `Quadrum.exe`. These are examples:
 
@@ -119,7 +119,7 @@ If the fingerprint changes later, a red warning opens. This occurs when Windows 
 someone intercepts the connection. Press **Trust the new one** only when you know the reason and the new fingerprint is
 correct. To forget all the computers you trusted, delete `trusted-hosts.json` while no Quadrum session is open.
 
-The file is in `%LOCALAPPDATA%\Spoke-Quadrum`, or in the folder that you give with `--config-dir`.
+[The files on this PC](SHARE-THIS-PC.md#the-files-on-this-pc) says where the file is. With `--config-dir`, it is in the folder that you give.
 
 ### Remote Desktop (RDP)
 
