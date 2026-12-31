@@ -45,7 +45,7 @@ public partial class App : Application
                 Shutdown(); // it is shared already, and that window came to the front
                 return;
             }
-            MessageDialog.Show(null, QuadrumHostServer.PortErrorText(_options.Port, ex));
+            RodaQuestion.Tell(null, QuadrumHostServer.PortErrorText(_options.Port, ex), "Quadrum", RodaQuestion.Warning);
             ExitCode = QuadrumExitCodes.ConnectFailed;
             Shutdown();
             return;
