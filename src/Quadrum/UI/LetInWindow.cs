@@ -92,7 +92,7 @@ public sealed class LetInWindow : Window
     private static TextBlock Quiet(string text)
     {
         var block = new TextBlock { Text = text, FontSize = 12 };
-        block.SetResourceReference(TextBlock.ForegroundProperty, "QuadrumSubtext");
+        block.SetResourceReference(TextBlock.ForegroundProperty, "RodaBarMuted");
         return block;
     }
 

@@ -21,7 +21,7 @@ internal sealed partial class AboutWindow : Window
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        bool dark = ((System.Windows.Media.SolidColorBrush)FindResource("QuadrumSurface")).Color.G < 128;
+        bool dark = ((System.Windows.Media.SolidColorBrush)FindResource("SettingsContentBackground")).Color.G < 128;
         Icon48.Source = WindowIcon.Picture(onLight: !dark, 48);
         Mark.Fill = dark ? System.Windows.Media.Brushes.White : System.Windows.Media.Brushes.Black;
         Version.Text = $"Version {ProgramVersion}, built {BuildDate}";

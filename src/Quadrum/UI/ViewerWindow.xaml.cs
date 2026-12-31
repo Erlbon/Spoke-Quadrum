@@ -568,8 +568,8 @@ public partial class ViewerWindow : Window
         {
             (true, true) => ($"You and {_options.DisplayTitle} are talking", "QuadrumOkDot"),
             (true, false) => ("You are talking", "QuadrumOkDot"),
-            (false, true) => ($"{_options.DisplayTitle} is talking", "QuadrumAccent"),
-            _ => (_talkHintTimer.IsEnabled ? "Hold right Ctrl to talk" : "", "QuadrumSubtext"),
+            (false, true) => ($"{_options.DisplayTitle} is talking", "RodaAccent"),
+            _ => (_talkHintTimer.IsEnabled ? "Hold right Ctrl to talk" : "", "RodaBarMuted"),
         };
         TalkSignText.Text = text;
         TalkSignText.SetResourceReference(TextBlock.ForegroundProperty, colour);
@@ -1243,8 +1243,8 @@ public partial class ViewerWindow : Window
         ReconnectStrip.Visibility = Visibility.Collapsed;
         PlaceholderText.Visibility = Visibility.Collapsed;
 
-        bool isDark = _options.ParsedTheme == ViewerTheme.Dark;
-        uint bg = isDark ? 0xFF0E121Au : 0xFF141923u;
+        System.Windows.Media.Color canvas = ((System.Windows.Media.SolidColorBrush)FindResource("QuadrumCanvasBg")).Color;
+        uint bg = 0xFF000000u | (uint)canvas.R << 16 | (uint)canvas.G << 8 | canvas.B;
         uint fg = 0xFFE6E9EFu;
 
         TerminalLaunchSpec spec = _options.ParsedProtocol == SessionProtocol.Wsl

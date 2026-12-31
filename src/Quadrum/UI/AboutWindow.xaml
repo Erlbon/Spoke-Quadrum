@@ -3,7 +3,7 @@
         Title="About Quadrum" Width="660" SizeToContent="Height" ResizeMode="NoResize" Style="{DynamicResource RodaDialog}">
     <Window.Resources>
         <Style x:Key="Quiet" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource QuadrumSubtext}" />
+            <Setter Property="Foreground" Value="{DynamicResource RodaBarMuted}" />
             <Setter Property="TextWrapping" Value="Wrap" />
         </Style>
         <Style x:Key="Entry" TargetType="TextBlock">
@@ -15,7 +15,7 @@
     </Window.Resources>
     <!-- An entry in a dictionary, the template every Roda Spoke shares (Spoke-Sincere, docs/SPOKE-TEMPLATE.md). -->
     <DockPanel>
-        <Border DockPanel.Dock="Bottom" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource QuadrumDoubleLine}">
+        <Border DockPanel.Dock="Bottom" KeyboardNavigation.TabNavigation="Local" KeyboardNavigation.TabIndex="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource RodaBarLine}">
             <DockPanel Margin="24,10">
                 <Button DockPanel.Dock="Right" Click="OnErlbon" Cursor="Hand" ToolTip="https://erlbon.github.io/" AutomationProperties.Name="erlbon">
                     <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter /></ControlTemplate></Button.Template>
@@ -30,7 +30,7 @@
                 <Image x:Name="Icon48" DockPanel.Dock="Right" Width="48" Height="48" VerticalAlignment="Top" />
                 <StackPanel>
                     <TextBlock Text="qua·drum" FontFamily="Georgia" FontSize="37" FontWeight="Bold" AutomationProperties.Name="quadrum" />
-                    <TextBlock Text="noun, Latin, from quattuor, “four”" FontFamily="Georgia" FontSize="15" FontStyle="Italic" Foreground="{DynamicResource QuadrumSubtext}" Margin="0,2,0,0" />
+                    <TextBlock Text="noun, Latin, from quattuor, “four”" FontFamily="Georgia" FontSize="15" FontStyle="Italic" Foreground="{DynamicResource RodaBarMuted}" Margin="0,2,0,0" />
                 </StackPanel>
             </DockPanel>
             <Grid Margin="0,22,0,0">
@@ -43,19 +43,19 @@
             </Grid>
             <TextBlock FontSize="15" FontWeight="SemiBold" Margin="0,8,0,8" Text="Why Quadrum:" />
             <BulletDecorator Margin="14,0,0,7">
-                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource QuadrumText}" /></BulletDecorator.Bullet>
+                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource RodaBarText}" /></BulletDecorator.Bullet>
                 <TextBlock Margin="11,0,0,0" TextWrapping="Wrap" Text="No Microsoft Remote Desktop code. We use IronRDP as an engine. Everything is peer to peer - no servers." />
             </BulletDecorator>
             <BulletDecorator Margin="14,0,0,7">
-                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource QuadrumText}" /></BulletDecorator.Bullet>
+                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource RodaBarText}" /></BulletDecorator.Bullet>
                 <TextBlock Margin="11,0,0,0" TextWrapping="Wrap" Text="We support RDP, VNC, SSH as well as our own Quadrum connection." />
             </BulletDecorator>
             <BulletDecorator Margin="14,0,0,7">
-                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource QuadrumText}" /></BulletDecorator.Bullet>
+                <BulletDecorator.Bullet><Ellipse Width="5" Height="5" Fill="{DynamicResource RodaBarText}" /></BulletDecorator.Bullet>
                 <TextBlock Margin="11,0,0,0" TextWrapping="Wrap" Text="If you use Quadrum both as server and client, your desktop will not be locked and you can use a microphone to talk to the other machine - Perfect for supporting people you know!" />
             </BulletDecorator>
             <Button Click="OnFeedback" HorizontalAlignment="Left" Margin="0,12,0,12" ToolTip="Opens a public page on GitHub with Quadrum's and Windows' versions filled in. Nothing is sent until you send it there.">Send feedback...</Button>
-            <TextBlock x:Name="Note" Style="{StaticResource Quiet}" Foreground="{DynamicResource QuadrumDangerText}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
+            <TextBlock x:Name="Note" Style="{StaticResource Quiet}" Foreground="{DynamicResource RodaBarBatteryLow}" Margin="0,0,0,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Assertive" />
             <TextBlock Style="{StaticResource Quiet}">
                 <Run x:Name="Version" />   ·   Apache License 2.0   ·   <Hyperlink NavigateUri="https://github.com/Erlbon/Spoke-Quadrum">Quadrum on GitHub</Hyperlink>   ·   <Hyperlink NavigateUri="https://github.com/Erlbon/Roda">the Roda Works</Hyperlink>
             </TextBlock>
