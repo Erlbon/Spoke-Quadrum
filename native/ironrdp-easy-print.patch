@@ -1,5 +1,5 @@
 diff --git a/crates/ironrdp-activex/Cargo.toml b/crates/ironrdp-activex/Cargo.toml
-index a074171..bd96c73 100644
+index a07417165..bd96c73be 100644
 --- a/crates/ironrdp-activex/Cargo.toml
 +++ b/crates/ironrdp-activex/Cargo.toml
 @@ -24,7 +24,7 @@ native-sspi = ["ironrdp-client/native-sspi"]
@@ -12,7 +12,7 @@ index a074171..bd96c73 100644
  ironrdp-cliprdr-format = { path = "../ironrdp-cliprdr-format", version = "0.3.1" }
  ironrdp-cliprdr-native = { path = "../ironrdp-cliprdr-native", version = "0.10" }
 diff --git a/crates/ironrdp-activex/src/control.rs b/crates/ironrdp-activex/src/control.rs
-index 6298025..7afffe4 100644
+index 629802575..7ea926ea6 100644
 --- a/crates/ironrdp-activex/src/control.rs
 +++ b/crates/ironrdp-activex/src/control.rs
 @@ -13186,7 +13186,13 @@ impl Control {
@@ -30,7 +30,19 @@ index 6298025..7afffe4 100644
                  .with_port_redirection(ironrdp_rdpdr_native::WindowsPortRedirection::from_enabled(
                      redirect_ports,
                  ))
-@@ -13476,6 +13482,7 @@ impl Control {
+@@ -13196,8 +13202,10 @@ impl Control {
+                 .with_smartcard(redirect_smart_cards),
+             )
+         };
+-        let rdpdr_enabled = rdpdr_factory.is_some();
+         let audio_redirection_mode = audio_mode_from_raw(compatibility.audio_redirection_mode)?;
++        // Windows opens its sound channels only for a client that announces RDPDR, also when no device is redirected.
++        let rdpdr_enabled = rdpdr_factory.is_some()
++            || (!compatibility.disable_rdpdr && matches!(audio_redirection_mode, AudioMode::RedirectToClient));
+         let audio_capture_enabled = compatibility.audio_capture_redirection_mode != VARIANT_FALSE.0;
+         let keyboard_type = compatibility.keyboard_type;
+         let keyboard_subtype = compatibility.keyboard_subtype;
+@@ -13476,6 +13484,7 @@ impl Control {
              .with_webauthn(redirect_webauthn)
              .with_webauthn_parent_hwnd(hwnd.0 as isize)
              .with_rdpdr(rdpdr_enabled)
@@ -39,7 +51,7 @@ index 6298025..7afffe4 100644
              // UNTESTED: USB channel startup and driver claims require real hardware; verify backend failures
              // and remote device access with WinUSB or TSUSB when changing this wiring.
 diff --git a/crates/ironrdp-rdpdr-native/src/windows/printer.rs b/crates/ironrdp-rdpdr-native/src/windows/printer.rs
-index bfe3915..d63c92e 100644
+index bfe3915f9..d63c92e3a 100644
 --- a/crates/ironrdp-rdpdr-native/src/windows/printer.rs
 +++ b/crates/ironrdp-rdpdr-native/src/windows/printer.rs
 @@ -530,8 +530,7 @@ impl PrintSpooler for Win32PrintSpooler {
@@ -65,7 +77,7 @@ index bfe3915..d63c92e 100644
              None => return Err(Box::new(InvalidPrintHandle)),
          };
 diff --git a/crates/ironrdp-rdpdr-native/src/windows/xps_print.rs b/crates/ironrdp-rdpdr-native/src/windows/xps_print.rs
-index 44489a1..8a7a638 100644
+index 44489a1a9..8a7a63872 100644
 --- a/crates/ironrdp-rdpdr-native/src/windows/xps_print.rs
 +++ b/crates/ironrdp-rdpdr-native/src/windows/xps_print.rs
 @@ -6,21 +6,16 @@
