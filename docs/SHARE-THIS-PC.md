@@ -210,11 +210,15 @@ Quadrum also puts the Windows policy back, unless something else changed it. It 
 
 ## The files on this PC
 
+**Your folder** is `Home\<your user name>\Quadrum` in the Roda folder (usually `C:\Roda`). Without Roda on the PC, it is
+`%LOCALAPPDATA%\Spoke-Quadrum`. Quadrum moves the files from there when it finds Roda. The files of the service stay in
+`C:\ProgramData`: it runs before anyone signs in, and only administrators can open that folder.
+
 | Folder | File | What is in it |
 |---|---|---|
-| `%LOCALAPPDATA%\Spoke-Quadrum` | `quadrum-host.pfx` | The certificate of this PC, with its private key |
-| `%LOCALAPPDATA%\Spoke-Quadrum` | `trusted-hosts.json` | The computers that you trusted |
-| `%LOCALAPPDATA%\Spoke-Quadrum` | `used-computers.json` | The computers in the list **Used before**: name, kind and user name |
+| Your folder | `quadrum-host.pfx` | The certificate of this PC, with its private key |
+| Your folder | `trusted-hosts.json` | The computers that you trusted |
+| Your folder | `used-computers.json` | The computers in the list **Used before**: name, kind and user name |
 | `C:\ProgramData\Spoke-Quadrum` | `host-config.json`, `quadrum-host.pfx`, `Logs` | The port, certificate and logs of the service |
 
 > [!WARNING]
