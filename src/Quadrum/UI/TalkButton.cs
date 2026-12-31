@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Quadrum.Core;
 using Quadrum.Host;
+using Roda.Common;
 
 namespace Quadrum.UI;
 
@@ -83,8 +84,8 @@ public sealed class TalkButton : Button
     /// <summary>Quadrum could not open a microphone: says so, with the way to Windows' setting for it.</summary>
     public static void ShowMicrophoneFailed(Window owner)
     {
-        if (!MessageDialog.Show(owner, "Quadrum cannot use a microphone on this PC. None is connected, or Windows does not let programs use it.",
-                action: "Open microphone settings", cancel: "Close")) return;
+        if (RodaQuestion.Ask(owner, "Quadrum cannot use a microphone on this PC. None is connected, or Windows does not let programs use it.",
+                "Quadrum", "Open microphone settings", cancel: "Close", sign: RodaQuestion.Warning) != true) return;
         try { Process.Start(new ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true }); }
         catch (Win32Exception) { } // a Windows without its Settings app
     }

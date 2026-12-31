@@ -15,6 +15,7 @@ using Quadrum.Rdp;
 using Quadrum.Terminal;
 using Quadrum.Vnc;
 using Quadrum.Win32;
+using Roda.Common;
 using Roda.TerminalCore;
 
 namespace Quadrum.UI;
@@ -419,7 +420,7 @@ public partial class ViewerWindow : Window
             client.ClipboardReceived += _clipboard.Put;
         }
         _quadrumClient.ShortcutRefused += reason => Dispatcher.BeginInvoke(() =>
-            MessageDialog.Show(this, reason));
+            RodaQuestion.Tell(this, reason, "Quadrum"));
         _quadrumClient.AccessChanged += () => Dispatcher.BeginInvoke(ShowAccess);
         _quadrumClient.PointerChanged += pointer => Dispatcher.BeginInvoke(() => ShowPointer(pointer));
         _quadrumUser = _options.Username;
