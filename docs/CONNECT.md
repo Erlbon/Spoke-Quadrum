@@ -11,8 +11,8 @@ Open `Quadrum.exe`. Type the name or address of the other computer, choose the k
 does not use the usual port, type the port after a colon, for example `Work-PC:3390`.
 
 Quadrum keeps the computers that you open there under **Used before**: the name, the kind and the user name, but never a
-password. Press one to connect again, or **Remove** to take it out. The list is in the file `used-computers.json` in
-`%LOCALAPPDATA%\Spoke-Quadrum`.
+password. For Remote Desktop it also keeps what the computer gets from your PC. Press one to connect again, **Change** to
+change that first, or **Remove** to take it out. The list is in the file `used-computers.json` in `%LOCALAPPDATA%\Spoke-Quadrum`.
 
 You can also use commands. Open a terminal in the folder of `Quadrum.exe`. These are examples:
 
@@ -39,8 +39,8 @@ The buttons are in the strip at the top. Hold the mouse on a button to see its n
 | Button | What it does |
 |---|---|
 | **Switch remote app or desktop** | Shows one window of the other computer, or its full desktop. If it has more than one screen, choose one of them: they are numbered from left to right. Only for `quadrum` |
-| **Microphone** | Talk with the person at the other computer. Only for `quadrum`, see [Talk while you help](#talk-while-you-help) |
-| **Sound** | Turns the sound of the other computer on or off. Only for `quadrum` |
+| **Microphone** | For `quadrum`: talk with the person at the other computer, see [Talk while you help](#talk-while-you-help). For `rdp`: programs there can hear you, see [Your microphone in Remote Desktop](#your-microphone-in-remote-desktop) |
+| **Sound** | Turns the sound of the other computer on or off, for `quadrum` and `rdp`. Other sessions and programs keep their sound |
 | **Copy** and **Paste** | Copy and paste text in a terminal. **Ctrl+Shift+C** and **Ctrl+Shift+V** do the same |
 | **Send keys** | Sends keys that Windows keeps for itself, for example Ctrl + Alt + Del. For `quadrum`, Ctrl + Alt + Del works only when the other computer shares with the [service](SHARE-THIS-PC.md#share-all-the-time-with-a-windows-service) |
 | **Scale** | Fits the picture to the window, or shows it in its actual size. A picture larger than the window then gets scroll bars |
@@ -89,6 +89,17 @@ turns on their own microphone. You cannot do it for them.
 The right Ctrl key does not go to the other computer in these sessions. Use the left one there.
 
 If the other computer runs Windows 10, you may not hear its sound while you talk. Use headphones if you hear an echo.
+
+### Your microphone in Remote Desktop
+
+Programs on the other computer can use your microphone, for example for a meeting. It is off until you share it.
+
+- If you did not share it, press the microphone button. Quadrum asks, and then connects again with the microphone. Your
+  programs there stay open. This is for this session only.
+- To share it each time, tick **Microphone** before you connect, or in Roda.
+
+The button is green while programs there can hear you. Click it to turn the microphone off or on, or hold it to talk. The right
+Ctrl key goes to the other computer in these sessions.
 
 ## Make sure that it is the right computer
 
@@ -157,8 +168,9 @@ This is for RDP sessions, and the clipboard also for [Quadrum and VNC sessions](
 > Do not leave a password on your clipboard when you connect to a computer that you do not trust. The other computer can read
 > your clipboard, and Quadrum does not ask you first. To replace the password, copy another text before you connect.
 
-You change these settings in Roda, for each computer. The command line has no options for them. They come from the session
-file that Roda writes.
+You change these settings for each computer: with the ticks in the start window, or in Roda. With a command, use `--share` and
+name all that the computer gets, for example `--share clipboard,sound,microphone,C:`. The start window and `--share` have no
+choice for USB devices.
 
 VNC, Quadrum and terminal sessions share no drives, printers or devices. A Quadrum session sends your microphone only
 while you [talk](#talk-while-you-help).
@@ -205,6 +217,7 @@ You switch it on or off in Roda, for each computer. In the session file these ar
 | `--theme <name>` | `metal-light` or `dark` |
 | `--scale <name>` | `fit` or `actual` |
 | `--fullscreen` | Starts in full screen |
+| `--share <what>` | What an RDP computer gets from your PC: `none`, or names from `clipboard`, `sound`, `microphone`, `camera`, `printers`, `smart-cards` and drives such as `C:`, with commas between them |
 | `--screens <which>` | The screens for full screen: `this`, `all`, or numbers such as `0,2` |
 | `--single-app` | Shows one window of the other computer, as if it were a program on your PC |
 | `--window-id <number>` | Which window to show |

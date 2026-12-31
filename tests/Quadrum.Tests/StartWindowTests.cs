@@ -57,6 +57,43 @@ public class StartWindowTests
     });
 
     [Fact]
+    public void Remote_Desktop_computer_gets_what_is_ticked_and_keeps_it_for_the_next_time() => FullScreenTopEdgeTests.OnWindowThread(() =>
+    {
+        var dir = Directory.CreateTempSubdirectory("quadrum-test-share-");
+        var used = new UsedComputers(dir.FullName);
+        used.Remember(new("rdp", "from-before", 3389, User: null)); // saved by a version without the ticks
+        string[]? started = null;
+        StartWindow Open() => new(used, command => started = command);
+        string Shared() => SessionLaunchParser.Parse(started!).Options!.Devices.ToSharedList();
+
+        Press(Open(), "Connect to from-before, Remote Desktop");
+        Assert.Equal("clipboard,sound", Shared());
+
+        var window = Open();
+        Named<TextBox>(window, "Name or address").Text = "Server";
+        Named<CheckBox>(window, "Clipboard").IsChecked = false;
+        Named<CheckBox>(window, "Microphone").IsChecked = true;
+        Named<CheckBox>(window, "Drive C:").IsChecked = true;
+        Press(window, "Connect");
+        Assert.Equal("sound,microphone,C:", Shared());
+
+        started = null;
+        Press(Open(), "Connect to Server, Remote Desktop");
+        Assert.Equal("sound,microphone,C:", Shared());
+
+        window = Open();
+        Press(window, "Change Server");
+        Assert.True(Named<CheckBox>(window, "Drive C:").IsChecked);
+        Named<TextBox>(window, "Name or address").Text = "Server2"; // another computer does not get the drive
+        Assert.False(Named<CheckBox>(window, "Drive C:").IsChecked);
+        Assert.False(Named<CheckBox>(window, "Microphone").IsChecked);
+
+        Assert.Equal("none", SessionLaunchParser.Parse(["--protocol", "rdp", "--host", "a", "--share", "none"]).Options!.Devices.ToSharedList());
+        Assert.NotNull(SessionLaunchParser.Parse(["--protocol", "rdp", "--host", "a", "--share", "sound,drives"]).Error);
+        dir.Delete(recursive: true);
+    });
+
+    [Fact]
     public void Used_computers_keep_the_last_one_first_and_the_user_typed_in_the_session()
     {
         var dir = Directory.CreateTempSubdirectory("quadrum-test-used-");

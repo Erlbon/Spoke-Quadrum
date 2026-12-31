@@ -69,6 +69,8 @@ Each remote session runs in its own `Quadrum.exe` process. Its look is Roda's Me
 - It applies the choices for device redirection of each computer.
 - It resizes the remote desktop when the window or the DPI changes. `OnDpiChanged` follows a change of monitor at once.
 - It forwards Windows keys only in full screen, through Quadrum's own keyboard hook.
+- The control has no mute, so the sound and microphone buttons mute Quadrum's own process in Windows' volume mixer (`OwnSound`).
+  It offers a microphone only when it connects, so sharing one in an open session connects again.
 - IronRDP never remembers a password, so Quadrum asks for it in Windows' own box. It saves the password after the other
   computer has accepted it, as `Spoke-Quadrum:<user>@<host>:<port>`, and removes it when the computer refuses it.
 - IronRDP is built from source with `native/ironrdp-easy-print.patch`. Without it, files printed on the other computer are empty,
